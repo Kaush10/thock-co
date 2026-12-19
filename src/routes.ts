@@ -43,8 +43,26 @@ export function redirects(): Record<string, string> {
   };
 }
 
+/** Normalizes a route path for lookup: strips query/hash, collapses slashes, and trims trailing slashes. */
+export function normalizeRoutePath(path: string): string {
+  const trimmed = typeof path === 'string' ? path.trim() : '';
+  if (!trimmed) return '/';
+  const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0];
+  if (!withoutQueryOrHash) return '/';
+  let decoded = withoutQueryOrHash;
+  try {
+    decoded = decodeURI(withoutQueryOrHash);
+  } catch {
+    decoded = withoutQueryOrHash;
+  }
+  const collapsed = decoded.replace(/\/{2,}/g, '/');
+  const withLeading = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
+  const clean = withLeading.length > 1 ? withLeading.replace(/\/+$/, '') : withLeading;
+  return clean || '/';
+}
+
 export function metaFor(path: string): PageMeta {
-  const clean = path !== '/' ? path.replace(/\/+$/, '') : path;
+  const clean = normalizeRoutePath(path);
   if (STATIC_PAGES[clean]) return STATIC_PAGES[clean];
   if (clean === '/system') return { title: `system | ${SITE_NAME}`, description: 'design system reference' };
   const build = builds.find((b) => `/builds/${b.slug}` === clean);

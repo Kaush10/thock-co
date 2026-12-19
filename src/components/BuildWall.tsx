@@ -34,6 +34,7 @@ function BuildTile({ build, large, layout, sizes }: { build: Build; large: boole
  * Two columns on phones, with the first spanning both.
  */
 export function BuildWall({ builds }: { builds: Build[] }) {
+  if (!builds.length) return null;
   return (
     <div className="grid grid-cols-2 gap-3 md:auto-rows-[minmax(11rem,1fr)] md:grid-cols-6 md:gap-4">
       {builds.map((build, i) => {
@@ -58,13 +59,21 @@ export function BuildWall({ builds }: { builds: Build[] }) {
   );
 }
 
+/** Computes tile layout classes for BuildWallCompact without leaving blank columns on small lists. */
+export function compactTileLayout(index: number, total: number): string {
+  const base = 'aspect-[4/5] w-[72%] shrink-0 snap-start md:aspect-auto md:w-auto';
+  if (index === 0) return `${base} md:col-span-2 md:row-span-2`;
+  if (total >= 4 && index === total - 1) return `${base} md:col-start-5 md:row-span-2 md:row-start-1`;
+  return base;
+}
+
 /**
  * The home page's wall, sized to fit on one screen. On desktop: five columns
  * by two short rows, the first board large and the last one tall. On phones:
  * a row you swipe through.
  */
 export function BuildWallCompact({ builds }: { builds: Build[] }) {
-  const last = builds.length - 1;
+  if (!builds.length) return null;
   return (
     <div className="-mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] md:mx-0 md:grid md:grid-flow-dense md:grid-cols-5 md:grid-rows-[repeat(2,clamp(8.5rem,25vh,14rem))] md:gap-4 md:overflow-visible md:p-0">
       {builds.map((build, i) => (
@@ -73,9 +82,7 @@ export function BuildWallCompact({ builds }: { builds: Build[] }) {
           build={build}
           large={i === 0}
           sizes={i === 0 ? '(min-width: 768px) 40vw, 75vw' : '(min-width: 768px) 20vw, 75vw'}
-          layout={`aspect-[4/5] w-[72%] shrink-0 snap-start md:aspect-auto md:w-auto ${
-            i === 0 ? 'md:col-span-2 md:row-span-2' : i === last ? 'md:col-start-5 md:row-span-2 md:row-start-1' : ''
-          }`}
+          layout={compactTileLayout(i, builds.length)}
         />
       ))}
     </div>

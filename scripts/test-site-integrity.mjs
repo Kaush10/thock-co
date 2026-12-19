@@ -125,6 +125,9 @@ describe('routes and redirects integrity (src/routes.ts)', () => {
     }
 
     assert.deepEqual(routes.metaFor('/builds/'), routes.metaFor('/builds'));
+    assert.deepEqual(routes.metaFor('/builds?ref=home'), routes.metaFor('/builds'));
+    assert.deepEqual(routes.metaFor('/builds/azoth#notes'), routes.metaFor('/builds/azoth'));
+    assert.deepEqual(routes.metaFor('//builds//'), routes.metaFor('/builds'));
     assert.ok(routes.NOT_FOUND.title.trim().length > 0);
     assert.ok(routes.NOT_FOUND.description.trim().length > 0);
     assert.deepEqual(routes.metaFor('/definitely-not-a-route'), routes.NOT_FOUND);

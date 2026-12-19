@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { navigateWithWipe } from '../context/PageWipeContext';
+import { cancelPendingWipeNavigation, isModifiedClick, navigateWithWipe } from '../context/PageWipeContext';
 import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
 import { HamburgerToggle } from './HamburgerToggle';
 import { VolumeControl } from './VolumeControl';
@@ -41,9 +41,12 @@ export const Navbar: React.FC<NavbarProps> = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
 
+  useEffect(() => () => cancelPendingWipeNavigation(), []);
+
   const isActive = (path: string) => location.pathname === path || location.pathname.startsWith(`${path}/`);
 
   const go = (event: React.MouseEvent, path: string) => {
+    if (isModifiedClick(event)) return;
     setMenuOpen(false);
     if (WIPED_PAGES.includes(path) && path !== location.pathname) {
       event.preventDefault();

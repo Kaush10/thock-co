@@ -52,7 +52,8 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
   let discs: Disc[] = [];
   let clipDisc: Disc;
   let clipPath = new Path2D();
-  let linesCanvas: OffscreenCanvas;
+  let linesCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  let bgGradient: CanvasGradient | null = null;
   let particles: Particle[] = [];
   let area = { sx: 0, sw: 0, ex: 0, ew: 0, h: 0 };
 
@@ -82,9 +83,22 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
     const rect = host.getBoundingClientRect();
     width = rect.width;
     height = rect.height;
-    dpi = window.devicePixelRatio;
-    canvas.width = width * dpi;
-    canvas.height = height * dpi;
+    dpi = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(width * dpi));
+    canvas.height = Math.max(1, Math.round(height * dpi));
+
+    const cw = canvas.width;
+    const ch = canvas.height;
+    bgGradient = ctx.createRadialGradient(
+      cw / 2,
+      ch / 2,
+      Math.min(cw, ch) * 0.1,
+      cw / 2,
+      ch / 2,
+      Math.max(cw, ch) * 0.7,
+    );
+    bgGradient.addColorStop(0, palette.gradient[0]);
+    bgGradient.addColorStop(1, palette.gradient[1]);
 
     startDisc = { x: width * 0.5, y: height * 0.45, w: width * 0.75, h: height * 0.7, p: 0 };
     endDisc = { x: width * 0.5, y: height * 0.95, w: 0, h: 0, p: 1 };
@@ -116,27 +130,46 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
         });
       }
     }
-    linesCanvas = new OffscreenCanvas(Math.max(1, width), Math.max(1, height));
-    const lctx = linesCanvas.getContext('2d')!;
-    lctx.strokeStyle = palette.line;
-    lctx.lineWidth = 2;
-    for (const line of lines) {
-      lctx.save();
-      let inside = false;
-      for (let j = 1; j < line.length; j++) {
-        const p0 = line[j - 1];
-        const p1 = line[j];
-        if (!inside && (lctx.isPointInPath(clipPath, p1.x, p1.y) || lctx.isPointInStroke(clipPath, p1.x, p1.y))) {
-          inside = true;
-        } else if (inside) {
-          lctx.clip(clipPath);
+    const offscreenWidth = Math.max(1, Math.round(width));
+    const offscreenHeight = Math.max(1, Math.round(height));
+    let nextLinesCanvas: OffscreenCanvas | HTMLCanvasElement;
+    let lctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
+    if (typeof OffscreenCanvas !== 'undefined') {
+      const offscreen = new OffscreenCanvas(offscreenWidth, offscreenHeight);
+      lctx = offscreen.getContext('2d');
+      nextLinesCanvas = offscreen;
+    }
+    if (!lctx) {
+      const fallback = document.createElement('canvas');
+      fallback.width = offscreenWidth;
+      fallback.height = offscreenHeight;
+      lctx = fallback.getContext('2d');
+      nextLinesCanvas = fallback;
+    }
+    linesCanvas = nextLinesCanvas!;
+    if (lctx) {
+      lctx.strokeStyle = palette.line;
+      lctx.lineWidth = 2;
+      for (const line of lines) {
+        lctx.save();
+        let inside = false;
+        let clipped = false;
+        for (let j = 1; j < line.length; j++) {
+          const p0 = line[j - 1];
+          const p1 = line[j];
+          if (!inside && (lctx.isPointInPath(clipPath, p1.x, p1.y) || lctx.isPointInStroke(clipPath, p1.x, p1.y))) {
+            inside = true;
+          } else if (inside && !clipped) {
+            lctx.clip(clipPath);
+            clipped = true;
+          }
+          lctx.beginPath();
+          lctx.moveTo(p0.x, p0.y);
+          lctx.lineTo(p1.x, p1.y);
+          lctx.stroke();
         }
-        lctx.beginPath();
-        lctx.moveTo(p0.x, p0.y);
-        lctx.lineTo(p1.x, p1.y);
-        lctx.stroke();
+        lctx.restore();
       }
-      lctx.restore();
     }
 
     area = { sw: clipDisc.w * 0.5, ew: clipDisc.w * 2, h: height * 0.85, sx: 0, ex: 0 };
@@ -150,21 +183,22 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
       disc.p = (disc.p + 0.001) % 1;
       tweenDisc(disc);
     }
-    for (const particle of particles) {
-      particle.x = particle.sx + particle.dx * (1 - particle.y / area.h);
-      particle.y -= particle.vy;
-      if (particle.y < 0) particle.y = area.h;
+    if (area.h > 0) {
+      for (const particle of particles) {
+        particle.x = particle.sx + particle.dx * (1 - particle.y / area.h);
+        particle.y -= particle.vy;
+        if (particle.y < 0) particle.y = area.h;
+      }
     }
   };
 
   const draw = () => {
     const w = canvas.width;
     const h = canvas.height;
-    const gradient = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.1, w / 2, h / 2, Math.max(w, h) * 0.7);
-    gradient.addColorStop(0, palette.gradient[0]);
-    gradient.addColorStop(1, palette.gradient[1]);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, w, h);
+    if (bgGradient) {
+      ctx.fillStyle = bgGradient;
+      ctx.fillRect(0, 0, w, h);
+    }
 
     ctx.save();
     ctx.scale(dpi, dpi);
@@ -185,7 +219,7 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
       ctx.stroke();
       if (clipped) ctx.restore();
     });
-    ctx.drawImage(linesCanvas, 0, 0);
+    if (linesCanvas) ctx.drawImage(linesCanvas, 0, 0);
     ctx.save();
     ctx.clip(clipPath);
     for (const particle of particles) {
@@ -213,6 +247,7 @@ export const AnimatedHole: React.FC = () => {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frame = 0;
     let visible = true;
+    let pageVisible = !document.hidden;
 
     const loop = () => {
       hole.step();
@@ -221,6 +256,8 @@ export const AnimatedHole: React.FC = () => {
     };
     const play = () => {
       cancelAnimationFrame(frame);
+      frame = 0;
+      if (!pageVisible) return;
       if (reduceMotion) hole.draw();
       else if (visible) frame = requestAnimationFrame(loop);
     };
@@ -228,6 +265,12 @@ export const AnimatedHole: React.FC = () => {
     hole.layout();
     hole.draw();
     play();
+
+    const onVisibilityChange = () => {
+      pageVisible = !document.hidden;
+      play();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     const resizeObserver = new ResizeObserver(() => {
       hole.layout();
@@ -244,6 +287,7 @@ export const AnimatedHole: React.FC = () => {
 
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
     };

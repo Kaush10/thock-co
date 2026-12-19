@@ -10,7 +10,8 @@
     "photos": "node scripts/photos.mjs",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "build": "node scripts/photos.mjs && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test scripts/test-site-integrity.mjs scripts/test-audio-controls.mjs"
   },
   "dependencies": {
     "gsap": "^3.13.0",

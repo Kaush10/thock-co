@@ -93,9 +93,45 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
   useEffect(() => {
     const card = cardRef.current;
     if (!card) return;
+
+    let inView = true;
+    let pageVisible = !document.hidden;
+    const isActive = () => inView && pageVisible;
+
     if (prefersReducedMotion()) {
-      const id = setInterval(() => setIndex((i) => (i + 1) % builds.length), SLIDE_MS * 2);
-      return () => clearInterval(id);
+      let id: ReturnType<typeof setInterval> | null = null;
+      const sync = () => {
+        if (isActive()) {
+          if (id === null) {
+            id = setInterval(() => setIndex((i) => (i + 1) % builds.length), SLIDE_MS * 2);
+          }
+        } else if (id !== null) {
+          clearInterval(id);
+          id = null;
+        }
+      };
+
+      const onVisibilityChange = () => {
+        pageVisible = !document.hidden;
+        sync();
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      const observer =
+        typeof IntersectionObserver !== 'undefined'
+          ? new IntersectionObserver(([entry]) => {
+              inView = entry.isIntersecting;
+              sync();
+            })
+          : null;
+      observer?.observe(card);
+      sync();
+
+      return () => {
+        if (id !== null) clearInterval(id);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        observer?.disconnect();
+      };
     }
 
     const perspective = 1800;
@@ -113,9 +149,10 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
     let alive = true;
     let tween: gsap.core.Tween | null = null;
     let hoverTween: gsap.core.Tween | null = null;
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
 
     const runEdge = () => {
-      if (!alive) return;
+      if (!alive || !isActive()) return;
       setIndex((i) => (i + 1) % builds.length);
       const [ex, ey] = edges[edge];
       const rampRx = obj.rx + (ex - obj.rx) * 0.12;
@@ -123,34 +160,92 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
       tween = gsap.to(obj, {
         rx: rampRx, ry: rampRy, duration: (SLIDE_MS / 1000) * 0.25, ease: 'power2.in', onUpdate: apply,
         onComplete: () => {
+          if (!alive) return;
           tween = gsap.to(obj, {
             rx: ex, ry: ey, duration: (SLIDE_MS / 1000) * 0.75, ease: 'power3.out', onUpdate: apply,
-            onComplete: () => { edge = (edge + 1) % edges.length; runEdge(); },
+            paused: !isActive(),
+            onComplete: () => {
+              if (!alive) return;
+              tween = null;
+              edge = (edge + 1) % edges.length;
+              if (isActive()) runEdge();
+            },
           });
         },
       });
     };
 
+    const sync = () => {
+      if (!alive) return;
+      if (isActive()) {
+        if (tween) {
+          tween.resume();
+        } else if (startTimer === null) {
+          startTimer = setTimeout(() => {
+            startTimer = null;
+            runEdge();
+          }, SLIDE_MS);
+        }
+        hoverTween?.resume();
+      } else {
+        if (startTimer !== null) {
+          clearTimeout(startTimer);
+          startTimer = null;
+        }
+        tween?.pause();
+        hoverTween?.pause();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      pageVisible = !document.hidden;
+      sync();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(([entry]) => {
+            inView = entry.isIntersecting;
+            sync();
+          })
+        : null;
+    observer?.observe(card);
+
     const onMove = (event: MouseEvent) => {
       const rect = card.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       hoverTween?.kill();
+      hoverTween = null;
       hover.rx = -((event.clientY - rect.top) / rect.height - 0.5) * hoverMax * 2;
       hover.ry = ((event.clientX - rect.left) / rect.width - 0.5) * hoverMax * 2;
       apply();
     };
     const onLeave = () => {
       hoverTween?.kill();
-      hoverTween = gsap.to(hover, { rx: 0, ry: 0, duration: 0.6, ease: 'power2.out', onUpdate: apply });
+      hoverTween = gsap.to(hover, {
+        rx: 0,
+        ry: 0,
+        duration: 0.6,
+        ease: 'power2.out',
+        paused: !isActive(),
+        onUpdate: apply,
+        onComplete: () => {
+          hoverTween = null;
+        },
+      });
     };
     card.addEventListener('mousemove', onMove);
     card.addEventListener('mouseleave', onLeave);
-    const start = setTimeout(runEdge, SLIDE_MS);
+    sync();
 
     return () => {
       alive = false;
-      clearTimeout(start);
+      if (startTimer !== null) clearTimeout(startTimer);
       tween?.kill();
       hoverTween?.kill();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      observer?.disconnect();
       card.removeEventListener('mousemove', onMove);
       card.removeEventListener('mouseleave', onLeave);
     };

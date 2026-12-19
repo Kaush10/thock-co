@@ -14,12 +14,47 @@ export function dispatchPageWipe(fromPath: string, toPath: string) {
 // Last panel (stagger i=2): 40% × 900ms + 2 × 90ms = 360 + 180 = 540ms, +10ms buffer
 export const PAGE_WIPE_COVER_MS = 550;
 
+export interface NavigationClickEvent {
+  defaultPrevented: boolean;
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}
+
+/** True when a link click is modified or non-primary and should keep native browser behavior. */
+export function isModifiedClick(event: NavigationClickEvent): boolean {
+  return (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  );
+}
+
+let pendingNavigationTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Cancels any pending post-wipe navigation so a superseded route never flashes in. */
+export function cancelPendingWipeNavigation() {
+  if (pendingNavigationTimer !== null) {
+    clearTimeout(pendingNavigationTimer);
+    pendingNavigationTimer = null;
+  }
+}
+
 /** Plays the wipe, then navigates once it covers the page. Navigates straight away for reduced motion. */
 export function navigateWithWipe(fromPath: string, toPath: string, navigate: (path: string) => void) {
+  cancelPendingWipeNavigation();
   if (prefersReducedMotion()) {
     navigate(toPath);
     return;
   }
   dispatchPageWipe(fromPath, toPath);
-  setTimeout(() => navigate(toPath), PAGE_WIPE_COVER_MS);
+  pendingNavigationTimer = setTimeout(() => {
+    pendingNavigationTimer = null;
+    navigate(toPath);
+  }, PAGE_WIPE_COVER_MS);
 }

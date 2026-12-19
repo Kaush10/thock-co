@@ -15,32 +15,76 @@ const DOT_POSITIONS = [
 export const VolumeTogglePhone: React.FC<VolumeTogglePhoneProps> = ({ muted, onToggle, className = '' }) => {
   const animationRef = useRef<number>();
   const spanRefs = useRef<(HTMLSpanElement | null)[]>([]);
-  const mutedRef = useRef(muted);
-  mutedRef.current = muted;
 
   const isDark = !document.documentElement.classList.contains('light');
   const onColor = isDark ? '#FF00AA' : '#b89c70';
   const offColor = isDark ? '#333' : '#ccc';
 
   useEffect(() => {
-    let running = true;
+    const mediaQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    let running = false;
+
+    const resetRestingPositions = () => {
+      spanRefs.current.forEach((span, i) => {
+        if (!span) return;
+        span.style.top = `${DOT_POSITIONS[i].top}px`;
+      });
+    };
+
+    const stop = () => {
+      running = false;
+      if (animationRef.current !== undefined) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = undefined;
+      }
+      resetRestingPositions();
+    };
+
     const animate = (t: number) => {
+      if (!running) return;
       const time = t / 1000;
       spanRefs.current.forEach((span, i) => {
         if (!span) return;
         const { top } = DOT_POSITIONS[i];
         const phaseOffset = i * 0.2;
-        const vibrationY = !mutedRef.current ? Math.sin(time * 2.5 + phaseOffset) * 2.0 : 0;
-        span.style.top = (top + vibrationY) + 'px';
+        const vibrationY = Math.sin(time * 2.5 + phaseOffset) * 2.0;
+        span.style.top = `${top + vibrationY}px`;
       });
-      if (running) animationRef.current = requestAnimationFrame(animate);
+      if (running) {
+        animationRef.current = requestAnimationFrame(animate);
+      }
     };
-    animationRef.current = requestAnimationFrame(animate);
+
+    const sync = () => {
+      const reducedMotion = mediaQuery?.matches ?? false;
+      if (muted || document.hidden || reducedMotion) {
+        stop();
+        return;
+      }
+      if (!running) {
+        running = true;
+        animationRef.current = requestAnimationFrame(animate);
+      }
+    };
+
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    mediaQuery?.addEventListener('change', sync);
+
     return () => {
+      document.removeEventListener('visibilitychange', sync);
+      mediaQuery?.removeEventListener('change', sync);
       running = false;
-      if (animationRef.current) cancelAnimationFrame(animationRef.current);
+      if (animationRef.current !== undefined) {
+        cancelAnimationFrame(animationRef.current);
+        animationRef.current = undefined;
+      }
     };
-  }, []);
+  }, [muted]);
 
   // Update dot colors when muted state changes (not in RAF — only on toggle)
   useEffect(() => {
@@ -53,7 +97,9 @@ export const VolumeTogglePhone: React.FC<VolumeTogglePhoneProps> = ({ muted, onT
 
   return (
     <button
+      type="button"
       aria-label={muted ? 'Unmute' : 'Mute'}
+      aria-pressed={!muted}
       className={`volume-toggle-phone ${className}`}
       style={{ width: 30, height: 30, position: 'relative', background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'inline-block' }}
       onClick={onToggle}

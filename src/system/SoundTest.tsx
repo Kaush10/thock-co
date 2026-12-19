@@ -8,11 +8,17 @@ import { useWaveform } from './useWaveform';
 const COLUMNS = 60;
 const LED_STEP_MS = 70;
 
-const clock = (seconds: number) =>
-  `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+export function clock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
 
 // A flat, quiet line for boards that haven't been recorded yet.
 const SILENCE = Array.from({ length: COLUMNS }, (_, i) => (i % 9 === 0 ? 0.18 : 0.08));
+
+const INTERACTIVE_SELECTOR =
+  'input, textarea, select, button, a, summary, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="slider"]';
 
 /**
  * A board's typing test: the recording drawn as an LED meter that lights up as
@@ -21,31 +27,56 @@ const SILENCE = Array.from({ length: COLUMNS }, (_, i) => (i % 9 === 0 ? 0.18 : 
 export function SoundTest({ src, note, title = 'sound test' }: { src?: string; note?: string; title?: string }) {
   const peaks = useWaveform(src, COLUMNS);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playTokenRef = useRef(0);
+  const duckedRef = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   // Boards point at their conventional sound file; it may not exist yet.
   const [missing, setMissing] = useState(false);
 
+  const recorded = Boolean(src) && !missing;
+
   useEffect(() => {
-    if (!src) return;
+    setPlaying(false);
+    setProgress(0);
+    setDuration(0);
     setMissing(false);
+    if (!src) return;
+
+    let active = true;
     const audio = new Audio(src);
     audio.preload = 'metadata';
     audioRef.current = audio;
-    const onMeta = () => setDuration(audio.duration);
-    const onError = () => setMissing(true);
-    audio.addEventListener('error', onError);
+    const onMeta = () => {
+      if (!active) return;
+      setDuration(Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0);
+    };
+    const onError = () => {
+      if (!active) return;
+      setMissing(true);
+      setPlaying(false);
+    };
     const onEnd = () => {
+      if (!active) return;
       setPlaying(false);
       setProgress(1);
-      duckAmbient(false);
+      if (duckedRef.current) {
+        duckedRef.current = false;
+        duckAmbient(false);
+      }
     };
+    audio.addEventListener('error', onError);
     audio.addEventListener('loadedmetadata', onMeta);
     audio.addEventListener('ended', onEnd);
     return () => {
+      active = false;
+      playTokenRef.current += 1;
       audio.pause();
-      duckAmbient(false);
+      if (duckedRef.current) {
+        duckedRef.current = false;
+        duckAmbient(false);
+      }
       audio.removeEventListener('error', onError);
       audio.removeEventListener('loadedmetadata', onMeta);
       audio.removeEventListener('ended', onEnd);
@@ -58,46 +89,62 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
     if (!playing) return;
     const id = setInterval(() => {
       const audio = audioRef.current;
-      if (audio?.duration) setProgress(audio.currentTime / audio.duration);
+      if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+        setProgress(Math.min(1, Math.max(0, audio.currentTime / audio.duration)));
+      }
     }, LED_STEP_MS);
     return () => clearInterval(id);
   }, [playing]);
 
   const toggle = () => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || !recorded) return;
     if (playing) {
+      playTokenRef.current += 1;
       audio.pause();
       setPlaying(false);
-      duckAmbient(false);
+      if (duckedRef.current) {
+        duckedRef.current = false;
+        duckAmbient(false);
+      }
       return;
     }
     if (audio.ended || progress >= 1) audio.currentTime = 0;
+    const token = ++playTokenRef.current;
     audio.play().then(
       () => {
+        if (playTokenRef.current !== token || audioRef.current !== audio) {
+          audio.pause();
+          return;
+        }
         setPlaying(true);
+        duckedRef.current = true;
         duckAmbient(true);
       },
-      (error: unknown) => console.warn('sound test:', error),
+      (error: unknown) => {
+        if (playTokenRef.current !== token || audioRef.current !== audio) return;
+        console.warn('sound test:', error);
+      },
     );
   };
 
-  // Space anywhere on the page, unless the visitor is typing or on another control.
+  // Space anywhere on the page when a recording exists, unless the visitor is typing or on another control.
   const toggleRef = useRef(toggle);
   toggleRef.current = toggle;
   useEffect(() => {
+    if (!recorded) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || event.repeat) return;
-      const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, button, a, [contenteditable="true"], [role="slider"]')) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.isContentEditable) return;
+      if (target instanceof Element && target.closest(INTERACTIVE_SELECTOR)) return;
       event.preventDefault();
       toggleRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const recorded = Boolean(src) && !missing;
+  }, [recorded]);
   // Touch screens have no space bar to point at.
   const finePointer = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
   return (

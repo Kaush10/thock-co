@@ -21,9 +21,101 @@ const PRESETS: Record<TiltStrength, TiltOptions> = {
   strong: { max: 14, speed: 350, perspective: 1200, scale: 1.06 },
 };
 
-const canTilt = () =>
-  window.matchMedia('(hover: hover) and (pointer: fine)').matches &&
-  !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FINE_HOVER_QUERY = '(hover: hover) and (pointer: fine)';
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeMediaQuery(mql: MediaQueryList, onChange: () => void): () => void {
+  if (typeof mql.addEventListener === 'function') {
+    mql.addEventListener('change', onChange);
+    return () => {
+      mql.removeEventListener('change', onChange);
+    };
+  }
+  if (typeof mql.addListener === 'function') {
+    mql.addListener(onChange);
+    return () => {
+      mql.removeListener(onChange);
+    };
+  }
+  return () => {};
+}
+
+function destroyTargets(targets: HTMLElement[]) {
+  for (const target of targets) {
+    try {
+      (target as HTMLVanillaTiltElement).vanillaTilt?.destroy();
+    } catch {
+      // Ignore teardown errors so remaining targets still clean up.
+    }
+  }
+}
+
+export function attachTilt(
+  root: HTMLElement,
+  strength: TiltStrength,
+  selector?: string,
+  matchMediaFn: ((query: string) => MediaQueryList) | undefined =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia.bind(window)
+      : undefined,
+  initTilt: (target: HTMLElement, options: TiltOptions) => void = (target, options) => {
+    VanillaTilt.init(target, options);
+  },
+): () => void {
+  if (!matchMediaFn) return () => {};
+
+  const hoverQuery = matchMediaFn(FINE_HOVER_QUERY);
+  const reducedMotionQuery = matchMediaFn(REDUCED_MOTION_QUERY);
+  const isAllowed = () => hoverQuery.matches && !reducedMotionQuery.matches;
+
+  let activeTargets: HTMLElement[] = [];
+
+  const teardown = () => {
+    if (activeTargets.length === 0) return;
+    const toDestroy = activeTargets;
+    activeTargets = [];
+    destroyTargets(toDestroy);
+  };
+
+  const setup = () => {
+    if (activeTargets.length > 0) return;
+    const targets = selector
+      ? Array.from(root.querySelectorAll<HTMLElement>(selector))
+      : [root];
+    const options: TiltOptions = { ...BASE, ...PRESETS[strength] };
+    const attempted: HTMLElement[] = [];
+    try {
+      for (const target of targets) {
+        if ((target as HTMLVanillaTiltElement).vanillaTilt) continue;
+        attempted.push(target);
+        initTilt(target, options);
+      }
+      activeTargets = attempted;
+    } catch {
+      destroyTargets(attempted);
+      activeTargets = [];
+    }
+  };
+
+  const sync = () => {
+    if (isAllowed()) {
+      setup();
+    } else {
+      teardown();
+    }
+  };
+
+  sync();
+
+  const unsubHover = subscribeMediaQuery(hoverQuery, sync);
+  const unsubMotion = subscribeMediaQuery(reducedMotionQuery, sync);
+
+  return () => {
+    unsubHover();
+    unsubMotion();
+    teardown();
+  };
+}
 
 /**
  * Tilts the element in `ref` toward the pointer, or every element matching
@@ -36,19 +128,7 @@ export function useTilt(
 ) {
   useEffect(() => {
     const root = ref.current;
-    if (!root || !strength || !canTilt()) return;
-
-    const targets = selector
-      ? Array.from(root.querySelectorAll<HTMLElement>(selector))
-      : [root];
-    for (const target of targets) {
-      VanillaTilt.init(target, { ...BASE, ...PRESETS[strength] });
-    }
-
-    return () => {
-      for (const target of targets) {
-        (target as HTMLVanillaTiltElement).vanillaTilt?.destroy();
-      }
-    };
+    if (!root || !strength) return;
+    return attachTilt(root, strength, selector);
   }, [ref, strength, selector]);
 }

@@ -6,23 +6,66 @@ import { defineConfig, type Plugin } from "vite";
 import { allPaths, metaFor, NOT_FOUND, redirects, SITE_URL, type PageMeta } from "./src/routes";
 
 // GitHub Pages serves each route as a folder, redirecting /about to /about/.
-const pageUrl = (path: string) => `${SITE_URL}${path === "/" ? "/" : `${path}/`}`;
+export function normalizeRoutePath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed || trimmed === "/") return "/";
+  const withLeading = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const withoutTrailing = withLeading.replace(/\/+$/, "");
+  return withoutTrailing === "" ? "/" : `${withoutTrailing}/`;
+}
+
+export const pageUrl = (path: string) => `${SITE_URL}${normalizeRoutePath(path)}`;
 
 const escape = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-function withMeta(html: string, meta: PageMeta, path: string | null) {
+const MANAGED_HEAD_TAGS = [
+  /[ \t]*<link\b(?=(?:"[^"]*"|'[^']*'|[^'">])*\brel\s*=\s*(?:"canonical"|'canonical'))(?:"[^"]*"|'[^']*'|[^'">])*>\r?\n?/gi,
+  /[ \t]*<meta\b(?=(?:"[^"]*"|'[^']*'|[^'">])*\bproperty\s*=\s*(?:"og:(?:title|description|type|url)"|'og:(?:title|description|type|url)'))(?:"[^"]*"|'[^']*'|[^'">])*>\r?\n?/gi,
+  /[ \t]*<meta\b(?=(?:"[^"]*"|'[^']*'|[^'">])*\bname\s*=\s*(?:"twitter:card"|'twitter:card'))(?:"[^"]*"|'[^']*'|[^'">])*>\r?\n?/gi,
+];
+
+const DESCRIPTION_META_TAG =
+  /<meta\b(?=(?:"[^"]*"|'[^']*'|[^'">])*\bname\s*=\s*(?:"description"|'description'))(?:"[^"]*"|'[^']*'|[^'">])*>/i;
+
+export function withMeta(html: string, meta: PageMeta, path: string | null): string {
+  const escapedTitle = escape(meta.title);
+  const escapedDescription = escape(meta.description);
+  const canonical = path !== null ? escape(pageUrl(path)) : null;
+
   const extra = [
-    `<meta property="og:title" content="${escape(meta.title)}" />`,
-    `<meta property="og:description" content="${escape(meta.description)}" />`,
+    `<meta property="og:title" content="${escapedTitle}" />`,
+    `<meta property="og:description" content="${escapedDescription}" />`,
     `<meta property="og:type" content="website" />`,
     `<meta name="twitter:card" content="summary" />`,
-    ...(path ? [`<link rel="canonical" href="${pageUrl(path)}" />`, `<meta property="og:url" content="${pageUrl(path)}" />`] : []),
+    ...(canonical ? [`<link rel="canonical" href="${canonical}" />`, `<meta property="og:url" content="${canonical}" />`] : []),
   ];
-  return html
-    .replace(/<title>[\s\S]*?<\/title>/, `<title>${escape(meta.title)}</title>`)
-    .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${escape(meta.description)}" />`)
-    .replace("</head>", `  ${extra.join("\n    ")}\n  </head>`);
+
+  let next = html;
+  for (const pattern of MANAGED_HEAD_TAGS) {
+    next = next.replace(pattern, () => "");
+  }
+
+  next = next.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapedTitle}</title>`);
+
+  const descriptionTag = `<meta name="description" content="${escapedDescription}" />`;
+  if (DESCRIPTION_META_TAG.test(next)) {
+    next = next.replace(DESCRIPTION_META_TAG, () => descriptionTag);
+  } else {
+    extra.unshift(descriptionTag);
+  }
+
+  return next.replace(/([ \t]*)<\/head>/i, (_match, indent: string) => {
+    const tagIndent = `${indent}  `;
+    return `${extra.map((tag) => `${tagIndent}${tag}`).join("\n")}\n${indent}</head>`;
+  });
+}
+
+export function redirectHtml(to: string): string {
+  const target = normalizeRoutePath(to);
+  const escapedTarget = escape(target);
+  const escapedCanonical = escape(pageUrl(target));
+  return `<!doctype html><meta charset="utf-8"><title>moved</title><link rel="canonical" href="${escapedCanonical}"><meta http-equiv="refresh" content="0; url=${escapedTarget}"><a href="${escapedTarget}">this page moved</a>\n`;
 }
 
 /**
@@ -51,12 +94,9 @@ function routeFiles(): Plugin {
       for (const [from, to] of Object.entries(redirects())) {
         const file = join(outDir, from, "index.html");
         mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(
-          file,
-          `<!doctype html><meta charset="utf-8"><title>moved</title><link rel="canonical" href="${pageUrl(to)}"><meta http-equiv="refresh" content="0; url=${to}/"><a href="${to}/">this page moved</a>\n`,
-        );
+        writeFileSync(file, redirectHtml(to));
       }
-      const urls = allPaths().map((path) => `  <url><loc>${pageUrl(path)}</loc></url>`).join("\n");
+      const urls = allPaths().map((path) => `  <url><loc>${escape(pageUrl(path))}</loc></url>`).join("\n");
       writeFileSync(
         join(outDir, "sitemap.xml"),
         `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`,

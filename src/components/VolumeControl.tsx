@@ -8,22 +8,38 @@ interface VolumeControlProps {
 }
 
 const COARSE = '(pointer: coarse)';
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
-function useCoarsePointer() {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia(COARSE);
+function makeMediaQueryStore(queryString: string) {
+  return {
+    subscribe(onChange: () => void) {
+      const query = window.matchMedia(queryString);
       query.addEventListener('change', onChange);
       return () => query.removeEventListener('change', onChange);
     },
-    () => window.matchMedia(COARSE).matches,
-  );
+    getSnapshot() {
+      return window.matchMedia(queryString).matches;
+    },
+  };
+}
+
+const coarsePointerStore = makeMediaQueryStore(COARSE);
+const reducedMotionStore = makeMediaQueryStore(REDUCED_MOTION);
+
+function subscribeVisibility(onChange: () => void) {
+  document.addEventListener('visibilitychange', onChange);
+  return () => document.removeEventListener('visibilitychange', onChange);
+}
+
+function getDocumentHidden() {
+  return document.hidden;
 }
 
 /** Ambient music control: a dot toggle on touch screens, the dot-matrix slider elsewhere. */
 export const VolumeControl: React.FC<VolumeControlProps> = ({ className = '' }) => {
   const { on } = useAmbient();
-  if (useCoarsePointer()) {
+  const isCoarse = useSyncExternalStore(coarsePointerStore.subscribe, coarsePointerStore.getSnapshot);
+  if (isCoarse) {
     return (
       <div className={`volume-control ${className}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
         <VolumeTogglePhone muted={!on} onToggle={toggleAmbient} />
@@ -35,6 +51,8 @@ export const VolumeControl: React.FC<VolumeControlProps> = ({ className = '' }) 
 
 const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
   const ambient = useAmbient();
+  const reducedMotion = useSyncExternalStore(reducedMotionStore.subscribe, reducedMotionStore.getSnapshot);
+  const isHidden = useSyncExternalStore(subscribeVisibility, getDocumentHidden);
   // The slider shows 0 while the music is off, and remembers the real level for later.
   const volume = ambient.on ? ambient.volume : 0;
   const setVolume = setAmbientVolume;
@@ -50,7 +68,18 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
       setIsHovered(false);
       setIsDragging(false);
       setIsTouching(false);
+      inactivityTimer.current = null;
     }, 2000);
+  }, []);
+
+  // Clear inactivity timer on unmount
+  useEffect(() => {
+    return () => {
+      if (inactivityTimer.current) {
+        clearTimeout(inactivityTimer.current);
+        inactivityTimer.current = null;
+      }
+    };
   }, []);
 
   // Helper: collapse matrix on outside tap/click
@@ -72,40 +101,83 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
     };
   }, []);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasMetricsRef = useRef<{
+    width: number;
+    height: number;
+    dpr: number;
+    ctx: CanvasRenderingContext2D | null;
+  }>({ width: 0, height: 0, dpr: 1, ctx: null });
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [revealProgress, setRevealProgress] = useState(0); // For smooth reveal animation
+  const revealProgressRef = useRef(0);
   const revealAnimationRef = useRef<number>();
-  const hoverDelayRef = useRef<ReturnType<typeof setTimeout>>();
 
-
-  // Setup canvas with high DPI support
-  const setupCanvas = useCallback(() => {
+  // Resize canvas backing store only when measured dimensions or DPR actually change
+  const syncCanvasSize = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
 
     const rect = canvas.parentElement?.getBoundingClientRect();
-    if (!rect) return null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = rect.width * dpr;
-    canvas.height = rect.height * dpr;
-    
-    const ctx = canvas.getContext('2d');
+    const backingWidth = Math.round(rect.width * dpr);
+    const backingHeight = Math.round(rect.height * dpr);
+    const metrics = canvasMetricsRef.current;
+
+    const sizeChanged =
+      metrics.width !== rect.width ||
+      metrics.height !== rect.height ||
+      metrics.dpr !== dpr ||
+      canvas.width !== backingWidth ||
+      canvas.height !== backingHeight;
+
+    if (sizeChanged) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      metrics.width = rect.width;
+      metrics.height = rect.height;
+      metrics.dpr = dpr;
+      metrics.ctx = canvas.getContext('2d');
+    } else if (!metrics.ctx) {
+      metrics.ctx = canvas.getContext('2d');
+    }
+
+    const ctx = metrics.ctx;
     if (!ctx) return null;
-    
-    ctx.scale(dpr, dpr);
-    return ctx;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, width: metrics.width, height: metrics.height };
   }, []);
 
   // Draw the control
-  const drawControl = useCallback(() => {
-    const ctx = setupCanvas();
-    if (!ctx) return;
+  const drawControl = useCallback((forceMeasure = false) => {
+    const metrics = canvasMetricsRef.current;
+    const currentDpr = window.devicePixelRatio || 1;
+    const needsMeasure =
+      forceMeasure ||
+      !metrics.ctx ||
+      metrics.width <= 0 ||
+      metrics.height <= 0 ||
+      metrics.dpr !== currentDpr;
 
-    const canvas = canvasRef.current!;
-    const width = canvas.width / (window.devicePixelRatio || 1);
-    const height = canvas.height / (window.devicePixelRatio || 1);
+    let ctx: CanvasRenderingContext2D;
+    let width: number;
+    let height: number;
+
+    if (needsMeasure) {
+      const surface = syncCanvasSize();
+      if (!surface) return;
+      ctx = surface.ctx;
+      width = surface.width;
+      height = surface.height;
+    } else {
+      ctx = metrics.ctx!;
+      width = metrics.width;
+      height = metrics.height;
+      ctx.setTransform(metrics.dpr, 0, 0, metrics.dpr, 0, 0);
+    }
 
     // Clear canvas
     ctx.clearRect(0, 0, width, height);
@@ -161,11 +233,11 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
         const x = col * cellWidth + cellWidth / 2;
         const baseY = yOffset + centerRow * cellHeight + cellHeight / 2;
         
-        // Add vibration effect with enhanced speed above 50% (only if volume > 0)
+        // Add vibration effect with enhanced speed above 50% (only if volume > 0 and motion allowed)
         let vibrationOffset = 0;
-        if (volume > 0) {
+        if (volume > 0 && !reducedMotion) {
           let animationSpeed = 0.005; // Base speed
-          let intensity = (volume / 100) * 2; // Linear intensity scaling only
+          const intensity = (volume / 100) * 2; // Linear intensity scaling only
           
           if (volume >= 50) {
             // 10% speed increase after hitting 50%
@@ -233,7 +305,19 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
         }
       }
     }
-  }, [isHovered, isDragging, volume, setupCanvas, revealProgress]);
+  }, [isHovered, isDragging, volume, reducedMotion, syncCanvasSize, revealProgress]);
+
+  const updateVolumeFromPosition = useCallback((e: React.MouseEvent | MouseEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const x = e.clientX - rect.left;
+    const percentage = Math.max(0, Math.min(1, x / rect.width));
+    const newVolume = Math.round(percentage * 100);
+    setVolume(newVolume);
+  }, [setVolume]);
 
   // Handle mouse interactions
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -242,27 +326,16 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
     setIsDragging(true);
     setIsHovered(true);
     updateVolumeFromPosition(e);
-  }, []);
+  }, [updateVolumeFromPosition]);
 
   const handleMouseMove = useCallback((e: MouseEvent) => {
     if (isDragging) {
-      updateVolumeFromPosition(e as any);
+      updateVolumeFromPosition(e);
     }
-  }, [isDragging]);
+  }, [isDragging, updateVolumeFromPosition]);
 
   const handleMouseUp = useCallback(() => {
     setIsDragging(false);
-  }, []);
-
-  const updateVolumeFromPosition = useCallback((e: React.MouseEvent | MouseEvent) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const percentage = Math.max(0, Math.min(1, x / rect.width));
-    const newVolume = Math.round(percentage * 100);
-    setVolume(newVolume);
   }, []);
 
   // Setup event listeners
@@ -276,6 +349,20 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
       };
     }
   }, [isDragging, handleMouseMove, handleMouseUp]);
+
+  // Helper: update volume from touch position
+  const updateVolumeFromTouch = useCallback((e: React.TouchEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const touch = e.touches[0] || e.changedTouches[0];
+    if (!touch) return;
+    const x = touch.clientX - rect.left;
+    const percentage = Math.max(0, Math.min(1, x / rect.width));
+    const newVolume = Math.round(percentage * 100);
+    setVolume(newVolume);
+  }, [setVolume]);
 
   // Touch handlers
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
@@ -295,7 +382,7 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
     // Prevent scrolling
     e.preventDefault();
     updateVolumeFromTouch(e);
-  }, [isTouching]);
+  }, [isTouching, updateVolumeFromTouch]);
 
   const handleTouchEnd = useCallback(() => {
     setIsTouching(false);
@@ -303,144 +390,122 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
     startInactivityTimer();
   }, [startInactivityTimer]);
 
-  // Helper: update volume from touch position
-  const updateVolumeFromTouch = useCallback((e: React.TouchEvent) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const touch = e.touches[0] || e.changedTouches[0];
-    if (!touch) return;
-    const x = touch.clientX - rect.left;
-    const percentage = Math.max(0, Math.min(1, x / rect.width));
-    const newVolume = Math.round(percentage * 100);
-    setVolume(newVolume);
-  }, []);
-
-  // Main drawing effect - simplified to prevent conflicts
+  // Draw once whenever visual state, visibility, or motion preferences change
   useEffect(() => {
+    if (isHidden) return;
     drawControl();
-  }, [isHovered, isDragging, volume, revealProgress, drawControl]);
+  }, [isHovered, isDragging, volume, revealProgress, isHidden, reducedMotion, drawControl]);
 
-  // Handle reveal animation on hover with delay and proper cleanup
+  // Handle reveal animation on hover with proper cleanup
   useEffect(() => {
-    // Clear any existing reveal animation
-    if (revealAnimationRef.current) {
+    if (revealAnimationRef.current !== undefined) {
       cancelAnimationFrame(revealAnimationRef.current);
       revealAnimationRef.current = undefined;
     }
 
     const targetProgress = isHovered || isDragging ? 1 : 0;
-    
-    // Start animation immediately for reverse (unhover), with delay only for forward (hover)
-    const shouldDelay = false; // Remove delay entirely for now
-    
-    const startAnimation = () => {
-          
-      const startTime = Date.now();
-      let startProgress: number;
-      let isExpanding: boolean;
-      
-      // Bounce easing function - overshoots and settles back (for expansion only)
-      const easeOutBounce = (t: number): number => {
-        if (t < 1 / 2.75) {
-          return 7.5625 * t * t;
-        } else if (t < 2 / 2.75) {
-          return 7.5625 * (t -= 1.5 / 2.75) * t + 0.75;
-        } else if (t < 2.5 / 2.75) {
-          return 7.5625 * (t -= 2.25 / 2.75) * t + 0.9375;
-        } else {
-          return 7.5625 * (t -= 2.625 / 2.75) * t + 0.984375;
-        }
-      };
-      
-      // Smooth ease-out for closing (cascade fade)
-      const easeOut = (t: number): number => {
-        return 1 - Math.pow(1 - t, 3);
-      };
-      
-      const animateReveal = () => {
-        const elapsed = Date.now() - startTime;
-        
-        // Use current state value for start progress on first frame and determine direction
-        setRevealProgress(prev => {
-          if (startProgress === undefined) {
-            startProgress = prev;
-            // Determine direction by comparing target to current progress
-            isExpanding = targetProgress > startProgress;
-          }
-          
-          // Set duration based on direction (20% longer for closing)
-          const duration = isExpanding ? 800 : 960;
-          let progress = Math.min(elapsed / duration, 1);
-          
-          // Apply different easing based on direction
-          const easedProgress = isExpanding ? easeOutBounce(progress) : easeOut(progress);
-          
-          // Calculate actual progress value between start and target with easing
-          const newProgress = startProgress + (targetProgress - startProgress) * easedProgress;
-          return newProgress;
-        });
-        
-        // Continue animation if not complete
-        const duration = isExpanding ? 800 : 960;
-        if (elapsed < duration) {
-          revealAnimationRef.current = requestAnimationFrame(animateReveal);
-        }
-      };
-      
-      revealAnimationRef.current = requestAnimationFrame(animateReveal);
+    const startProgress = revealProgressRef.current;
+
+    if (startProgress === targetProgress) {
+      return;
+    }
+
+    if (reducedMotion || isHidden) {
+      revealProgressRef.current = targetProgress;
+      setRevealProgress(targetProgress);
+      return;
+    }
+
+    const isExpanding = targetProgress > startProgress;
+    // Set duration based on direction (20% longer for closing)
+    const duration = isExpanding ? 800 : 960;
+    const startTime = performance.now();
+
+    // Bounce easing function - overshoots and settles back (for expansion only)
+    const easeOutBounce = (t: number): number => {
+      if (t < 1 / 2.75) {
+        return 7.5625 * t * t;
+      } else if (t < 2 / 2.75) {
+        return 7.5625 * (t -= 1.5 / 2.75) * t + 0.75;
+      } else if (t < 2.5 / 2.75) {
+        return 7.5625 * (t -= 2.25 / 2.75) * t + 0.9375;
+      } else {
+        return 7.5625 * (t -= 2.625 / 2.75) * t + 0.984375;
+      }
     };
 
-    if (shouldDelay) {
-      // Add delay only for hover (forward direction)
-      hoverDelayRef.current = setTimeout(startAnimation, 100);
-    } else {
-      // Start immediately for unhover (reverse direction)
-      startAnimation();
-    }
+    // Smooth ease-out for closing (cascade fade)
+    const easeOut = (t: number): number => {
+      return 1 - Math.pow(1 - t, 3);
+    };
+
+    const animateReveal = (now: number) => {
+      const elapsed = now - startTime;
+      const progress = Math.min(1, Math.max(0, elapsed / duration));
+      const easedProgress = isExpanding ? easeOutBounce(progress) : easeOut(progress);
+      const newProgress =
+        progress >= 1
+          ? targetProgress
+          : startProgress + (targetProgress - startProgress) * easedProgress;
+
+      revealProgressRef.current = newProgress;
+      setRevealProgress(newProgress);
+
+      if (progress < 1) {
+        revealAnimationRef.current = requestAnimationFrame(animateReveal);
+      } else {
+        revealAnimationRef.current = undefined;
+      }
+    };
+
+    revealAnimationRef.current = requestAnimationFrame(animateReveal);
 
     return () => {
-      if (revealAnimationRef.current) {
+      if (revealAnimationRef.current !== undefined) {
         cancelAnimationFrame(revealAnimationRef.current);
-      }
-      if (hoverDelayRef.current) {
-        clearTimeout(hoverDelayRef.current);
+        revealAnimationRef.current = undefined;
       }
     };
-  }, [isHovered, isDragging]);
+  }, [isHovered, isDragging, reducedMotion, isHidden]);
 
-  // Continuous vibration animation - start immediately on unhover
+  // Continuous vibration animation only when audible, collapsed, visible, and motion is allowed
   useEffect(() => {
-    let vibrationAnimationId: number;
-    
+    if (isHovered || isDragging || volume <= 0 || isHidden || reducedMotion) return;
+
+    let vibrationAnimationId = 0;
+
     const updateVibration = () => {
-      // Always update and redraw when not hovered to show line (vibrating or static)
-      if (!isHovered && !isDragging) {
-        drawControl(); // Force redraw to show line
-      }
+      drawControl();
       vibrationAnimationId = requestAnimationFrame(updateVibration);
     };
 
-    // Always run the animation loop when not hovered
-    if (!isHovered && !isDragging) {
-      vibrationAnimationId = requestAnimationFrame(updateVibration);
-    }
+    vibrationAnimationId = requestAnimationFrame(updateVibration);
 
     return () => {
       if (vibrationAnimationId) {
         cancelAnimationFrame(vibrationAnimationId);
       }
     };
-  }, [isHovered, isDragging, volume, drawControl]);
+  }, [isHovered, isDragging, volume, isHidden, reducedMotion, drawControl]);
 
-  // Redraw on resize
+  // Re-measure and redraw on resize
   useEffect(() => {
     const handleResize = () => {
-      drawControl();
+      if (!document.hidden) drawControl(true);
     };
 
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const parent = canvasRef.current?.parentElement;
+    const observer =
+      typeof ResizeObserver !== 'undefined' && parent
+        ? new ResizeObserver(handleResize)
+        : null;
+    if (observer && parent) observer.observe(parent);
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      observer?.disconnect();
+    };
   }, [drawControl]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

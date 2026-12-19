@@ -82,6 +82,9 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
     let popupVisible = false;
     let frame = 0;
     let disposed = false;
+    let sceneReady = false;
+    let inView = false;
+    let contextLost = false;
     let dragged = false;
     let popupOpenTl: any, popupCloseTl: any;
     let mouse: any = new THREE.Vector2(-1, -1);
@@ -93,8 +96,34 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
     const popupEl = popupRef.current!;
     overlayCtx = canvas2D.getContext('2d');
 
-    function initScene() {
-      renderer = new THREE.WebGLRenderer({ canvas: canvas3D, alpha: true });
+    function startLoop() {
+      if (frame || disposed || !sceneReady || !inView || document.hidden || contextLost) return;
+      glowTweens.forEach((tween) => tween.resume());
+      frame = requestAnimationFrame(render);
+    }
+
+    function stopLoop() {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      glowTweens.forEach((tween) => tween.pause());
+    }
+
+    function syncLoop() {
+      if (sceneReady && inView && !document.hidden && !contextLost && !disposed) {
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    }
+
+    function initScene(): boolean {
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas: canvas3D, alpha: true });
+      } catch {
+        return false;
+      }
       renderer.setPixelRatio(2);
       scene = new THREE.Scene();
       camera = new THREE.OrthographicCamera(-1.1, 1.1, 1.1, -1.1, 0, 3);
@@ -111,7 +140,7 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
       new THREE.TextureLoader().load(
         'https://ksenia-k.com/img/earth-map-colored.png',
         (mapTex: any) => {
-          if (disposed) {
+          if (disposed || contextLost) {
             mapTex.dispose();
             return;
           }
@@ -123,9 +152,18 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
           createPopupTimelines();
           addCanvasEvents();
           updateSize();
-          render();
+          sceneReady = true;
+          if (!document.hidden) {
+            renderer.render(scene, camera);
+          }
+          syncLoop();
+        },
+        undefined,
+        () => {
+          // Gracefully degrade when the external earth texture fails to load.
         }
       );
+      return true;
     }
 
     function createOrbitControls() {
@@ -236,42 +274,61 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
         .to(popupEl, { duration: 0.3, opacity: 0, scale: 0.9, transformOrigin: 'center bottom' }, 0);
     }
 
-    function addCanvasEvents() {
-      containerEl.addEventListener('mousemove', (e) => {
+    let eventsAttached = false;
+
+    function updateMousePosition(eX: number, eY: number) {
+      const rect = containerEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      mouse.x = ((eX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((eY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    const onMouseMove = (e: MouseEvent) => {
+      updateMousePosition(e.clientX, e.clientY);
+    };
+
+    const onMouseLeave = () => {
+      mouse.set(-2, -2);
+      canvas3D.style.cursor = '';
+    };
+
+    const onClick = (e: MouseEvent) => {
+      if (!dragged) {
         updateMousePosition(e.clientX, e.clientY);
-      });
-      containerEl.addEventListener('click', (e) => {
-        if (!dragged) {
-          updateMousePosition(e.clientX, e.clientY);
-          const res = checkIntersects();
-          if (res.length) {
-            // pointerPos = res[0].face.normal.clone();
-            // pointer.position.set(res[0].face.normal.x, res[0].face.normal.y, res[0].face.normal.z);
-            // mapMaterial.uniforms.u_pointer.value = res[0].face.normal;
-            popupEl.innerHTML = cartesianToLatLong();
-            showPopupAnimation(true);
-            clock.start();
-          }
+        const res = checkIntersects();
+        if (res.length) {
+          // pointerPos = res[0].face.normal.clone();
+          // pointer.position.set(res[0].face.normal.x, res[0].face.normal.y, res[0].face.normal.z);
+          // mapMaterial.uniforms.u_pointer.value = res[0].face.normal;
+          popupEl.innerHTML = cartesianToLatLong();
+          showPopupAnimation(true);
+          clock.start();
         }
-      });
-      function updateMousePosition(eX: number, eY: number) {
-        mouse.x = (eX - containerEl.offsetLeft) / containerEl.offsetWidth * 2 - 1;
-        mouse.y = -((eY - containerEl.offsetTop) / containerEl.offsetHeight) * 2 + 1;
       }
+    };
+
+    function addCanvasEvents() {
+      if (eventsAttached) return;
+      eventsAttached = true;
+      containerEl.addEventListener('mousemove', onMouseMove);
+      containerEl.addEventListener('mouseleave', onMouseLeave);
+      containerEl.addEventListener('click', onClick);
     }
 
     function checkIntersects() {
+      if (!globeMesh) return [];
       rayCaster.setFromCamera(mouse, camera);
       const intersects = rayCaster.intersectObject(globeMesh);
-      if (intersects.length) {
-        document.body.style.cursor = 'pointer';
-      } else {
-        document.body.style.cursor = 'auto';
+      const nextCursor = intersects.length ? 'pointer' : '';
+      if (canvas3D.style.cursor !== nextCursor) {
+        canvas3D.style.cursor = nextCursor;
       }
       return intersects;
     }
 
     function render() {
+      frame = 0;
+      if (disposed || !sceneReady || !inView || document.hidden || contextLost) return;
       mapMaterial.uniforms.u_time_since_click.value = clock.getElapsedTime();
       checkIntersects();
       if (pointer) {
@@ -337,6 +394,7 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
     }
 
     function drawPopupConnector(startX: number, startY: number, midX: number, midY: number, endX: number, endY: number) {
+      if (!overlayCtx) return;
       overlayCtx.strokeStyle = '#000000';
       overlayCtx.lineWidth = 3;
       overlayCtx.lineCap = 'round';
@@ -359,6 +417,7 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
     }
 
     function updateSize() {
+      if (!renderer || !mapMaterial) return;
       // Responsive: on screens larger than md, use containerHeight/containerWidth if provided
       const isDesktop = window.matchMedia('(min-width: 768px)').matches;
       let size: number;
@@ -376,13 +435,46 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
       mapMaterial.uniforms.u_dot_size.value = 0.04 * size;
     }
 
-    initScene();
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+      stopLoop();
+    };
+
+    const onVisibilityChange = () => syncLoop();
+
+    if (!initScene()) {
+      return () => {
+        disposed = true;
+      };
+    }
+
+    const intersectionObserver = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      syncLoop();
+    });
+    intersectionObserver.observe(containerEl);
+    canvas3D.addEventListener('webglcontextlost', onContextLost);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('resize', updateSize);
     return () => {
       disposed = true;
-      cancelAnimationFrame(frame);
+      stopLoop();
+      intersectionObserver.disconnect();
+      canvas3D.removeEventListener('webglcontextlost', onContextLost);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', updateSize);
+      if (eventsAttached) {
+        containerEl.removeEventListener('mousemove', onMouseMove);
+        containerEl.removeEventListener('mouseleave', onMouseLeave);
+        containerEl.removeEventListener('click', onClick);
+      }
+      popupOpenTl?.kill();
+      popupCloseTl?.kill();
+      if (pointer) gsap.killTweensOf(pointer.position);
       glowTweens.forEach((tween) => tween.kill());
+      glowDotRef.current = null;
+      glowHaloRef.current = null;
       controls?.dispose();
       scene?.traverse((object: any) => {
         object.geometry?.dispose();
@@ -390,7 +482,7 @@ export const GlobeBanner: React.FC<GlobeBannerProps> = ({ pointerCoords, contain
       });
       earthTexture?.dispose();
       renderer?.dispose();
-      document.body.style.cursor = '';
+      canvas3D.style.cursor = '';
     };
   }, [pointerCoords]);
 

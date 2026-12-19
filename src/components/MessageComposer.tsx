@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
 import { Kbd, Keyboard, Keycap, LAYOUT_65, LedText } from '../system';
 
@@ -8,15 +8,63 @@ const Keyboard3D = lazy(() => import('../system/Keyboard3D'));
 const MAX = 280;
 const NARROW = '(max-width: 639px)';
 
+export function subscribeNarrow(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const query = window.matchMedia(NARROW);
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+  query.addListener(onChange);
+  return () => query.removeListener(onChange);
+}
+
+export function getNarrowSnapshot() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(NARROW).matches;
+}
+
+const getNarrowServerSnapshot = () => false;
+
 function useNarrow() {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia(NARROW);
-      query.addEventListener('change', onChange);
-      return () => query.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia(NARROW).matches,
-  );
+  return useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot);
+}
+
+export function normalizeComposerText(value: string, maxLength = MAX): string {
+  return value.replace(/\r?\n|\r/g, ' ').slice(0, maxLength);
+}
+
+export function shouldCaptureComposerKey(
+  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'defaultPrevented' | 'isComposing'>,
+  visible: boolean,
+  activeElement: Element | null,
+  body: Element | null,
+  documentElement: Element | null,
+): boolean {
+  if (!visible || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) {
+    return false;
+  }
+  if (activeElement && activeElement !== body && activeElement !== documentElement) {
+    return false;
+  }
+  return event.key.length === 1 && event.key !== ' ';
+}
+
+class Keyboard3DErrorBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    if (this.state.failed) return null;
+    return this.props.children;
+  }
 }
 
 // Which keycap a physical key belongs to, from KeyboardEvent.code (layout-independent).
@@ -65,6 +113,13 @@ export function MessageComposer() {
   const sectionRef = useRef<HTMLDivElement>(null);
   const unlightTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
+  const handleUnavailable = useCallback(() => setWebgl(false), []);
+
+  const clearTimers = useCallback(() => {
+    unlightTimers.current.forEach(clearTimeout);
+    unlightTimers.current.clear();
+  }, []);
+
   // Keys light briefly and go out on their own. Waiting for keyup leaves keys
   // stuck lit when the browser never sees it (e.g. after cmd-tab).
   const flash = useCallback((id: string | undefined) => {
@@ -73,17 +128,28 @@ export function MessageComposer() {
     clearTimeout(unlightTimers.current.get(id));
     unlightTimers.current.set(
       id,
-      setTimeout(() => setLit((current) => { const next = new Set(current); next.delete(id); return next; }), 170),
+      setTimeout(() => {
+        unlightTimers.current.delete(id);
+        setLit((current) => {
+          if (!current.has(id)) return current;
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }, 170),
     );
   }, []);
 
   useEffect(() => {
-    const clear = () => setLit(new Set());
+    const clear = () => {
+      clearTimers();
+      setLit((current) => (current.size === 0 ? current : new Set()));
+    };
     window.addEventListener('blur', clear);
     return () => window.removeEventListener('blur', clear);
-  }, []);
+  }, [clearTimers]);
 
-  useEffect(() => () => unlightTimers.current.forEach(clearTimeout), []);
+  useEffect(() => clearTimers, [clearTimers]);
 
   useEffect(() => {
     if (!sent) return;
@@ -101,15 +167,28 @@ export function MessageComposer() {
   useEffect(() => {
     const section = sectionRef.current;
     if (!section) return;
-    let visible = false;
-    const observer = new IntersectionObserver(([entry]) => (visible = entry.isIntersecting), { threshold: 0.4 });
-    observer.observe(section);
-    const preload = new IntersectionObserver(([entry]) => entry.isIntersecting && setNear(true), { rootMargin: '100% 0px' });
-    preload.observe(section);
+    let visible = typeof IntersectionObserver === 'undefined';
+    let observer: IntersectionObserver | null = null;
+    let preload: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(([entry]) => {
+        visible = Boolean(entry?.isIntersecting);
+      }, { threshold: 0.4 });
+      observer.observe(section);
+      preload = new IntersectionObserver(([entry]) => {
+        if (entry?.isIntersecting) {
+          setNear(true);
+          preload?.disconnect();
+        }
+      }, { rootMargin: '100% 0px' });
+      preload.observe(section);
+    } else {
+      setNear(true);
+    }
     const onKey = (event: KeyboardEvent) => {
-      if (!visible || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (document.activeElement && document.activeElement !== document.body) return;
-      if (event.key.length !== 1 || event.key === ' ') return;
+      if (!shouldCaptureComposerKey(event, visible, document.activeElement, document.body, document.documentElement)) {
+        return;
+      }
       event.preventDefault();
       setText((current) => (current + event.key).slice(0, MAX));
       flash(keyIdFor(event));
@@ -117,22 +196,22 @@ export function MessageComposer() {
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      observer.disconnect();
-      preload.disconnect();
+      observer?.disconnect();
+      preload?.disconnect();
       window.removeEventListener('keydown', onKey);
     };
   }, [flash]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     flash(keyIdFor(event));
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
     }
   };
 
   const onChange = (value: string) => {
-    const next = value.replace(/\n/g, ' ');
+    const next = normalizeComposerText(value);
     if (next.length > text.length) flash(keyIdForChar(next[next.length - 1]));
     setText(next);
   };
@@ -185,7 +264,7 @@ export function MessageComposer() {
               align="label"
               variant="dark"
               legend={`dm @${siteConfig.contact.instagram}`}
-              onClick={() => window.open(instagramUrl, '_blank', 'noreferrer')}
+              onClick={() => window.open(instagramUrl, '_blank', 'noopener,noreferrer')}
               style={{ '--u': '2.75rem' } as React.CSSProperties}
             />
             <Keycap variant="signal" align="label" legend="send as email" onClick={send} style={{ '--u': '2.75rem' } as React.CSSProperties} />
@@ -196,9 +275,11 @@ export function MessageComposer() {
       <div className="relative z-10 -mx-5 mt-6 aspect-[2.1/1] w-[calc(100%+2.5rem)] max-w-[54rem] sm:mx-0 sm:aspect-[2.3/1] sm:w-full md:mt-2">
         {webgl ? (
           near && (
-            <Suspense fallback={null}>
-              <Keyboard3D lit={lit} live={typing} onKey={onScreenKey} onUnavailable={() => setWebgl(false)} className="absolute inset-0" />
-            </Suspense>
+            <Keyboard3DErrorBoundary onError={handleUnavailable}>
+              <Suspense fallback={null}>
+                <Keyboard3D lit={lit} live={typing} onKey={onScreenKey} onUnavailable={handleUnavailable} className="absolute inset-0" />
+              </Suspense>
+            </Keyboard3DErrorBoundary>
           )
         ) : (
           <Keyboard angled finish="graphite" unit="clamp(1.1rem, 3.2vw, 2.75rem)" lit={lit} live={typing} onKey={onScreenKey} className="mt-10 flex justify-center" />

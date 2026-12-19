@@ -26,12 +26,14 @@ export const LAYOUT_65: KeySpec[][] = [
   [mod('Control', 'control', { units: 1.25 }), mod('Alt', 'alt', { units: 1.25 }), mod('Cmd', 'meta', { units: 1.25 }), k('', ' ', { units: 6.25, align: 'center' }), mod('Alt', 'alt'), mod('Fn', 'fn', { align: 'center' }), mod('Ctrl', 'control'), mod('←', 'arrowleft', { align: 'center' }), mod('↓', 'arrowdown', { align: 'center' }), mod('→', 'arrowright', { align: 'center' })],
 ];
 
+const EMPTY_LIT = new Set<string>();
+
 /**
  * A keyboard in a silver case with pink underglow. `lit` keys glow as if
  * pressed; `live` turns the underglow up (e.g. while someone is typing).
  */
 export function Keyboard({
-  lit = new Set<string>(),
+  lit = EMPTY_LIT,
   live = false,
   onKey,
   unit,
@@ -50,14 +52,19 @@ export function Keyboard({
   finish?: 'silver' | 'graphite';
   className?: string;
 }) {
+  const interactive = Boolean(onKey);
   const unitStyle = unit ? ({ '--u': unit } as React.CSSProperties) : undefined;
+  const decorativeStyle: React.CSSProperties | undefined = !interactive
+    ? { ...unitStyle, pointerEvents: 'none' }
+    : unitStyle;
   const board = (
     <div
       className={`board ${angled ? '' : className}`}
       data-live={live || undefined}
       data-angled={angled || undefined}
       data-finish={finish === 'silver' ? undefined : finish}
-      style={unitStyle}
+      aria-hidden={!angled && !interactive ? true : undefined}
+      style={angled ? unitStyle : decorativeStyle}
     >
       <div className="board-plate">
         {LAYOUT_65.map((row, r) => (
@@ -71,8 +78,9 @@ export function Keyboard({
                 variant={key.variant}
                 align={key.align}
                 lit={lit.has(key.id)}
-                tabIndex={onKey ? 0 : -1}
-                aria-label={key.id === ' ' ? 'space' : key.shift ? `${key.legend} ${key.shift}` : key.legend}
+                disabled={!interactive}
+                tabIndex={interactive ? 0 : -1}
+                aria-label={interactive ? (key.id === ' ' ? 'space' : key.shift ? `${key.legend} ${key.shift}` : key.legend) : undefined}
                 onClick={onKey ? () => onKey(key.id) : undefined}
               />
             ))}
@@ -82,7 +90,7 @@ export function Keyboard({
     </div>
   );
   return angled ? (
-    <div className={`board-stage ${className}`} style={unitStyle}>
+    <div className={`board-stage ${className}`} aria-hidden={!interactive || undefined} style={decorativeStyle}>
       {board}
     </div>
   ) : (

@@ -188,12 +188,12 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   const scene = new THREE.Scene();
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
-  const envMap = pmrem.fromScene(room, 0.04).texture;
+  const envTarget = pmrem.fromScene(room, 0.04);
   room.dispose();
-  scene.environment = envMap;
+  scene.environment = envTarget.texture;
   scene.environmentIntensity = 0.42;
 
-  const disposables: { dispose: () => void }[] = [envMap, pmrem];
+  const disposables: { dispose: () => void }[] = [envTarget, pmrem];
   const own = <T extends { dispose: () => void }>(thing: T) => (disposables.push(thing), thing);
 
   const board = new THREE.Group();
@@ -292,7 +292,16 @@ function buildScene(renderer: THREE.WebGLRenderer) {
     keys,
     ledMaterial,
     under,
-    dispose: () => disposables.forEach((thing) => thing.dispose()),
+    dispose: () => {
+      scene.environment = null;
+      key.shadow.map?.dispose();
+      key.shadow.mapPass?.dispose();
+      key.shadow.dispose();
+      key.dispose();
+      fill.dispose();
+      under.dispose();
+      disposables.forEach((thing) => thing.dispose());
+    },
   };
 }
 
@@ -385,30 +394,41 @@ export default function Keyboard3D({
       const pointer = new THREE.Vector2(2, 2);
       const lean = { x: 0, y: 0, tx: 0, ty: 0 };
       let hovered: KeyMesh | null = null;
+      let pendingHover: { x: number; y: number } | null = null;
       const meshes = keys.map((k) => k.mesh);
-      const pick = (event: PointerEvent) => {
+      const keyByMesh = new Map<THREE.Object3D, KeyMesh>(keys.map((k) => [k.mesh, k]));
+      const pick = (clientX: number, clientY: number) => {
         const rect = canvas.getBoundingClientRect();
-        pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(pointer, camera);
         const hit = raycaster.intersectObjects(meshes, false)[0];
-        return hit ? keys.find((k) => k.mesh === hit.object) ?? null : null;
+        return hit ? keyByMesh.get(hit.object) ?? null : null;
       };
       const onMove = (event: PointerEvent) => {
-        hovered = state.current.onKey ? pick(event) : null;
-        canvas.style.cursor = hovered ? 'pointer' : '';
+        if (!state.current.onKey) {
+          pendingHover = null;
+          hovered = null;
+          canvas.style.cursor = '';
+          return;
+        }
+        pendingHover = { x: event.clientX, y: event.clientY };
       };
       const onLeave = () => {
+        pendingHover = null;
         hovered = null;
         canvas.style.cursor = '';
       };
       const onDown = (event: PointerEvent) => {
-        const hit = pick(event);
-        if (hit && state.current.onKey) {
+        if (!state.current.onKey) return;
+        const hit = pick(event.clientX, event.clientY);
+        if (hit) {
           event.preventDefault();
           state.current.onKey(hit.id);
         }
       };
       const onWindowMove = (event: PointerEvent) => {
+        if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
         lean.tx = (event.clientX / window.innerWidth - 0.5) * 2;
         lean.ty = (event.clientY / window.innerHeight - 0.5) * 2;
       };
@@ -417,15 +437,26 @@ export default function Keyboard3D({
       canvas.addEventListener('pointerdown', onDown);
       if (finePointer && !reduceMotion) window.addEventListener('pointermove', onWindowMove);
 
-      // Only draw while the board is on screen.
+      // Only draw while the board is on screen and the tab is visible.
       let raf = 0;
       let last = performance.now();
+      let inView = false;
+      let contextLost = false;
       const tick = (now: number) => {
+        raf = 0;
+        if (contextLost || !inView || document.hidden) return;
         raf = requestAnimationFrame(tick);
-        const dt = Math.min(0.05, (now - last) / 1000);
+        const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
         last = now;
         const ease = (rate: number) => 1 - Math.exp(-dt * rate);
         const { lit: litKeys, live: isLive } = state.current;
+
+        if (pendingHover) {
+          const { x, y } = pendingHover;
+          pendingHover = null;
+          hovered = state.current.onKey ? pick(x, y) : null;
+          canvas.style.cursor = hovered ? 'pointer' : '';
+        }
 
         lean.x += (lean.tx - lean.x) * ease(3);
         lean.y += (lean.ty - lean.y) * ease(3);
@@ -448,7 +479,7 @@ export default function Keyboard3D({
         renderer.render(scene, camera);
       };
       const run = () => {
-        if (raf) return;
+        if (raf || contextLost || document.hidden) return;
         last = performance.now();
         raf = requestAnimationFrame(tick);
       };
@@ -456,14 +487,35 @@ export default function Keyboard3D({
         cancelAnimationFrame(raf);
         raf = 0;
       };
-      const visibility = new IntersectionObserver(([entry]) => (entry.isIntersecting ? run() : stop()));
+      const syncLoop = () => {
+        if (inView && !document.hidden && !contextLost) {
+          run();
+        } else {
+          stop();
+        }
+      };
+      const onContextLost = (event: Event) => {
+        event.preventDefault();
+        contextLost = true;
+        stop();
+        state.current.onUnavailable?.();
+      };
+      const onVisibilityChange = () => syncLoop();
+      canvas.addEventListener('webglcontextlost', onContextLost);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      const visibility = new IntersectionObserver(([entry]) => {
+        inView = entry.isIntersecting;
+        syncLoop();
+      });
       visibility.observe(host);
-      renderer.render(scene, camera);
+      if (!document.hidden) renderer.render(scene, camera);
 
       cleanup = () => {
         stop();
         visibility.disconnect();
         resize.disconnect();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        canvas.removeEventListener('webglcontextlost', onContextLost);
         canvas.removeEventListener('pointermove', onMove);
         canvas.removeEventListener('pointerleave', onLeave);
         canvas.removeEventListener('pointerdown', onDown);

@@ -14,36 +14,65 @@ const COLORS: [name: string, value: string, role: string][] = [
   ['ember', '#8f0d63', 'signal at rest'],
 ];
 
+export interface ObjectUrlApi {
+  createObjectURL?: (obj: Blob) => string;
+  revokeObjectURL?: (url: string) => void;
+}
+
+/** Builds a synthetic WAV object URL when browser Blob/URL APIs are available. */
+export function createSynthTypingObjectUrl(
+  urlApi: ObjectUrlApi | undefined = typeof URL !== 'undefined' ? URL : undefined,
+): string | undefined {
+  if (!urlApi || typeof urlApi.createObjectURL !== 'function' || typeof Blob === 'undefined') {
+    return undefined;
+  }
+  const rate = 22050;
+  const length = rate * 6;
+  const data = new Float32Array(length);
+  let t = 0.15;
+  let seed = 7;
+  const rand = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  while (t < 5.8) {
+    const start = Math.floor(t * rate);
+    const loud = rand() < 0.12 ? 0.9 : 0.35 + rand() * 0.35;
+    for (let i = 0; i < rate * 0.06 && start + i < length; i++) {
+      data[start + i] += (rand() * 2 - 1) * loud * Math.exp(-i / (rate * 0.008));
+    }
+    t += 0.09 + rand() * 0.12;
+  }
+  // 16-bit mono WAV
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const write = (offset: number, text: string) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+  write(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); write(8, 'WAVE'); write(12, 'fmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  write(36, 'data'); view.setUint32(40, length * 2, true);
+  data.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 0x7fff, true));
+  return urlApi.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+}
+
 /** A stand-in typing recording, synthesised so the sound test can be tried before real ones exist. */
 function useSynthTyping() {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
-    const rate = 22050;
-    const length = rate * 6;
-    const data = new Float32Array(length);
-    let t = 0.15;
-    let seed = 7;
-    const rand = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
-    while (t < 5.8) {
-      const start = Math.floor(t * rate);
-      const loud = rand() < 0.12 ? 0.9 : 0.35 + rand() * 0.35;
-      for (let i = 0; i < rate * 0.06 && start + i < length; i++) {
-        data[start + i] += (rand() * 2 - 1) * loud * Math.exp(-i / (rate * 0.008));
-      }
-      t += 0.09 + rand() * 0.12;
+    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Blob === 'undefined') {
+      return;
     }
-    // 16-bit mono WAV
-    const buffer = new ArrayBuffer(44 + length * 2);
-    const view = new DataView(buffer);
-    const write = (offset: number, text: string) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
-    write(0, 'RIFF'); view.setUint32(4, 36 + length * 2, true); write(8, 'WAVE'); write(12, 'fmt ');
-    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-    write(36, 'data'); view.setUint32(40, length * 2, true);
-    data.forEach((v, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 0x7fff, true));
-    const objectUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    let cancelled = false;
+    const objectUrl = createSynthTypingObjectUrl(URL);
+    if (!objectUrl) return;
+    if (cancelled) {
+      if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl);
+      return;
+    }
     setUrl(objectUrl);
-    return () => URL.revokeObjectURL(objectUrl);
+    return () => {
+      cancelled = true;
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
   }, []);
   return url;
 }

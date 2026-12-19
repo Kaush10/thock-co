@@ -11,6 +11,7 @@ export const HamburgerToggle: React.FC<HamburgerToggleProps> = ({ open, onClick,
   <button
     className={`wrapper-menu${open ? ' open' : ''}`}
     aria-label={open ? 'Close menu' : 'Open menu'}
+    aria-expanded={open}
     type="button"
     onClick={onClick}
     style={color ? { '--hamburger-color': color } as React.CSSProperties : {}}

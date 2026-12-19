@@ -24,8 +24,8 @@ export const BuildPage: React.FC = () => {
     if (!build) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.metaKey || event.ctrlKey) return;
-      const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, [contenteditable="true"], [role="slider"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"], [role="slider"]')) return;
       if (event.key === 'ArrowLeft') navigate(`/builds/${previous.slug}`);
       if (event.key === 'ArrowRight') navigate(`/builds/${next.slug}`);
     };

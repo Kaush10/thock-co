@@ -32,7 +32,13 @@ function AppContent() {
     root.classList.add('dark');
     document.body.classList.add('dark');
     Object.entries(siteConfig.theme.vars).forEach(([key, value]) => document.body.style.setProperty(key, value));
-    localStorage.removeItem('thock-theme');
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('thock-theme');
+      }
+    } catch {
+      // Ignore storage errors when storage is blocked (e.g. Safari Private Mode).
+    }
   }, []);
 
   return (

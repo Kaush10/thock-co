@@ -1,7 +1,7 @@
 import { Instagram, Mail } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
-import { navigateWithWipe } from '../context/PageWipeContext';
+import { isModifiedClick, navigateWithWipe } from '../context/PageWipeContext';
 import { Lamp } from '../system';
 
 const LINKS = [
@@ -15,6 +15,7 @@ export const Footer: React.FC = () => {
   const location = useLocation();
 
   const go = (event: React.MouseEvent, path: string) => {
+    if (isModifiedClick(event)) return;
     if (path !== location.pathname) {
       event.preventDefault();
       navigateWithWipe(location.pathname, path, navigate);

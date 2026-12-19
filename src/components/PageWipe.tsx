@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { cancelPendingWipeNavigation } from '../context/PageWipeContext';
 
 interface PageWipeProps {
   isDark: boolean;
@@ -25,7 +26,12 @@ export const PageWipe: React.FC<PageWipeProps> = ({ isDark }) => {
     window.addEventListener('page-wipe', handler);
     return () => {
       window.removeEventListener('page-wipe', handler);
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      cancelPendingWipeNavigation();
+      document.documentElement.classList.remove('page-wiping');
     };
   }, []);
 

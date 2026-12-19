@@ -61,16 +61,29 @@ const FONT: Record<string, string[]> = {
   '<': ['00010', '00100', '01000', '10000', '01000', '00100', '00010'],
   '>': ['01000', '00100', '00010', '00001', '00010', '00100', '01000'],
   '*': ['00000', '00100', '10101', '01110', '10101', '00100', '00000'],
+  '[': ['01110', '01000', '01000', '01000', '01000', '01000', '01110'],
+  ']': ['01110', '00010', '00010', '00010', '00010', '00010', '01110'],
+  '\\': ['00000', '10000', '01000', '00100', '00010', '00001', '00000'],
+  '{': ['00110', '00100', '00100', '01000', '00100', '00100', '00110'],
+  '}': ['01100', '00100', '00100', '00010', '00100', '00100', '01100'],
+  '|': ['00100', '00100', '00100', '00100', '00100', '00100', '00100'],
+  '$': ['00100', '01111', '10100', '01110', '00101', '11110', '00100'],
+  '^': ['00100', '01010', '10001', '00000', '00000', '00000', '00000'],
 };
 
+export const GLYPH_COLS = 5;
 export const GLYPH_ROWS = 7;
+
+export function hasGlyph(char: string): boolean {
+  return Object.prototype.hasOwnProperty.call(FONT, char.toLowerCase());
+}
 
 /** Turns text into dot columns (each column is seven booleans), with one blank column between letters. */
 export function textToColumns(text: string): boolean[][] {
   const columns: boolean[][] = [];
   for (const char of text.toLowerCase()) {
-    const glyph = FONT[char] ?? FONT['?'];
-    for (let x = 0; x < 5; x++) columns.push(glyph.map((row) => row[x] === '1'));
+    const glyph = Object.prototype.hasOwnProperty.call(FONT, char) ? FONT[char] : FONT['?'];
+    for (let x = 0; x < GLYPH_COLS; x++) columns.push(glyph.map((row) => row[x] === '1'));
     columns.push(new Array(GLYPH_ROWS).fill(false));
   }
   return columns;

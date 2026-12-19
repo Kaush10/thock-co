@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
 import { Keycap, LedText } from '../system';
 
@@ -50,14 +50,47 @@ function compose(choices: Choices, notes: string) {
   return lines.join('\n');
 }
 
+const NARROW = '(max-width: 639px)';
+
+export function subscribeNarrow(onChange: () => void) {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const query = window.matchMedia(NARROW);
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+  query.addListener(onChange);
+  return () => query.removeListener(onChange);
+}
+
+export function getNarrowSnapshot() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(NARROW).matches;
+}
+
+const getNarrowServerSnapshot = () => false;
+
 function useNarrow() {
-  return useSyncExternalStore(
-    (onChange) => {
-      const query = window.matchMedia('(max-width: 639px)');
-      query.addEventListener('change', onChange);
-      return () => query.removeEventListener('change', onChange);
-    },
-    () => window.matchMedia('(max-width: 639px)').matches,
+  return useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot);
+}
+
+export function openDmWithClipboard(
+  message: string,
+  url: string,
+  openWindow: (url: string, target: string, features: string) => unknown,
+  writeClipboard?: (text: string) => Promise<void>,
+): Promise<boolean> {
+  let copyPromise: Promise<void> | undefined;
+  try {
+    copyPromise = writeClipboard?.(message);
+  } catch {
+    copyPromise = undefined;
+  }
+  openWindow(url, '_blank', 'noopener,noreferrer');
+  if (!copyPromise) return Promise.resolve(false);
+  return copyPromise.then(
+    () => true,
+    () => false,
   );
 }
 
@@ -72,6 +105,12 @@ export function RequestBuilder() {
   const subject = summary(choices);
   const led = headline(choices);
   const message = compose(choices, notes);
+  const latestMessageRef = useRef(message);
+  latestMessageRef.current = message;
+
+  useEffect(() => {
+    setCopied(false);
+  }, [message]);
 
   const toggle = (group: GroupId, option: string) =>
     setChoices((current) => ({ ...current, [group]: current[group] === option ? undefined : option }));
@@ -81,14 +120,22 @@ export function RequestBuilder() {
     window.location.href = `${emailUrl}?${params.toString().replace(/\+/g, '%20')}`;
   };
 
-  const sendDm = async () => {
-    try {
-      await navigator.clipboard.writeText(message);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-    window.open(instagramUrl, '_blank', 'noreferrer');
+  const sendDm = () => {
+    const targetMessage = message;
+    const write =
+      typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function'
+        ? (text: string) => navigator.clipboard.writeText(text)
+        : undefined;
+    void openDmWithClipboard(
+      targetMessage,
+      instagramUrl,
+      (url, target, features) => window.open(url, target, features),
+      write,
+    ).then((ok) => {
+      if (latestMessageRef.current === targetMessage) {
+        setCopied(ok);
+      }
+    });
   };
 
   return (
@@ -106,14 +153,13 @@ export function RequestBuilder() {
           {GROUPS.map((group) => (
             <fieldset key={group.id}>
               <legend className="t-small mb-2.5 text-ash">{group.label}</legend>
-              <div role="radiogroup" aria-label={group.label} className="flex flex-wrap gap-2">
+              <div role="group" aria-label={group.label} className="flex flex-wrap gap-2">
                 {group.options.map((option) => {
                   const on = choices[group.id] === option;
                   return (
                     <Keycap
                       key={option}
-                      role="radio"
-                      aria-checked={on}
+                      aria-pressed={on}
                       align="label"
                       variant={on ? 'signal' : 'dark'}
                       down={on}

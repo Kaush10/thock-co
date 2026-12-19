@@ -1,3 +1,4 @@
+import { memo, type ReactElement } from 'react';
 import { GLYPH_ROWS, textToColumns } from './glyphs';
 
 // Every lit element on the site is drawn on the same grid: 8px between dot
@@ -14,6 +15,31 @@ const FILL: Record<DotState, string> = {
   lit: 'var(--signal)',
 };
 
+const SVG_STYLE = { display: 'block', width: '100%', height: 'auto' } as const;
+const LIT_GROUP_STYLE = { filter: 'var(--dot-glow)' } as const;
+const ALL_OFF = (): DotState => 'off';
+
+export function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
+}
+
+export function computeDotWaveState(
+  peaks: readonly number[],
+  rows: number,
+  progress: number,
+): { cols: number; rows: number; mid: number; playedCols: number; reaches: number[] } | null {
+  const safeRows = Number.isFinite(rows) ? Math.floor(rows) : 0;
+  if (peaks.length === 0 || safeRows <= 0) return null;
+  const mid = (safeRows - 1) / 2;
+  const safeProgress = clampUnit(progress);
+  const playedCols = Math.floor(safeProgress * peaks.length);
+  const reaches = peaks.map((peak) => Math.round(clampUnit(peak) * mid));
+  return { cols: peaks.length, rows: safeRows, mid, playedCols, reaches };
+}
+
 /** A grid of dots. `state(col, row)` decides each one. Scales to its container's width. */
 export function DotGrid({
   cols,
@@ -28,32 +54,41 @@ export function DotGrid({
   label?: string;
   className?: string;
 }) {
-  const dots = [];
-  for (let col = 0; col < cols; col++) {
-    for (let row = 0; row < rows; row++) {
+  const safeCols = Number.isFinite(cols) ? Math.max(0, Math.floor(cols)) : 0;
+  const safeRows = Number.isFinite(rows) ? Math.max(0, Math.floor(rows)) : 0;
+  if (safeCols === 0 || safeRows === 0) return null;
+
+  const offDots: ReactElement[] = [];
+  const idleDots: ReactElement[] = [];
+  const litDots: ReactElement[] = [];
+
+  for (let col = 0; col < safeCols; col++) {
+    const cx = col * PITCH + PITCH / 2;
+    for (let row = 0; row < safeRows; row++) {
       const s = state(col, row);
-      dots.push(
-        <circle
-          key={`${col}-${row}`}
-          cx={col * PITCH + PITCH / 2}
-          cy={row * PITCH + PITCH / 2}
-          r={RADIUS}
-          fill={FILL[s]}
-          style={s === 'lit' ? { filter: 'var(--dot-glow)' } : undefined}
-        />,
-      );
+      const circle = <circle key={`${col}-${row}`} cx={cx} cy={row * PITCH + PITCH / 2} r={RADIUS} />;
+      if (s === 'lit') litDots.push(circle);
+      else if (s === 'idle') idleDots.push(circle);
+      else offDots.push(circle);
     }
   }
+
   return (
     <svg
-      viewBox={`0 0 ${cols * PITCH} ${rows * PITCH}`}
+      viewBox={`0 0 ${safeCols * PITCH} ${safeRows * PITCH}`}
       className={className}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
-      style={{ display: 'block', width: '100%', height: 'auto' }}
+      style={SVG_STYLE}
     >
-      {dots}
+      {offDots.length > 0 && <g fill={FILL.off}>{offDots}</g>}
+      {idleDots.length > 0 && <g fill={FILL.idle}>{idleDots}</g>}
+      {litDots.length > 0 && (
+        <g fill={FILL.lit} style={LIT_GROUP_STYLE}>
+          {litDots}
+        </g>
+      )}
     </svg>
   );
 }
@@ -62,7 +97,7 @@ export function DotGrid({
  * Text on an LED display. When the text is longer than the display it shows
  * the end, the way a sign scrolls as you type into it.
  */
-export function LedText({
+export const LedText = memo(function LedText({
   text,
   cols,
   cursor = false,
@@ -90,13 +125,13 @@ export function LedText({
       state={(col, row) => (row > 0 && row <= GLYPH_ROWS && columns[col + offset]?.[row - 1] ? tone : 'off')}
     />
   );
-}
+});
 
 /**
  * An audio waveform as an LED meter: each column is one slice of the clip,
  * mirrored around the centre. Columns already played light up.
  */
-export function DotWave({
+export const DotWave = memo(function DotWave({
   peaks,
   rows = 13,
   progress = 0,
@@ -111,24 +146,24 @@ export function DotWave({
   label?: string;
   className?: string;
 }) {
-  const mid = (rows - 1) / 2;
-  const playedCols = Math.floor(progress * peaks.length);
+  const layout = computeDotWaveState(peaks, rows, progress);
+  if (!layout) return null;
+  const { cols, rows: safeRows, mid, playedCols, reaches } = layout;
   return (
     <DotGrid
-      cols={peaks.length}
-      rows={rows}
+      cols={cols}
+      rows={safeRows}
       label={label}
       className={className}
       state={(col, row) => {
-        const reach = Math.round(peaks[col] * mid);
-        if (Math.abs(row - mid) > reach) return 'off';
+        if (Math.abs(row - mid) > reaches[col]) return 'off';
         return col < playedCols ? 'lit' : 'idle';
       }}
     />
   );
-}
+});
 
 /** A row of dots used as a divider. */
-export function DotRule({ cols = 120, className }: { cols?: number; className?: string }) {
-  return <DotGrid cols={cols} rows={1} state={() => 'off'} className={className} />;
-}
+export const DotRule = memo(function DotRule({ cols = 120, className }: { cols?: number; className?: string }) {
+  return <DotGrid cols={cols} rows={1} state={ALL_OFF} className={className} />;
+});

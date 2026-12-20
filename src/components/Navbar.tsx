@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { cancelPendingWipeNavigation, isModifiedClick, navigateWithWipe } from '../context/PageWipeContext';
 import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
@@ -31,17 +31,17 @@ export const Navbar: React.FC<NavbarProps> = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
 
-  // Close the menu on navigation and on Escape.
   useEffect(() => setMenuOpen(false), [location.pathname]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setMenuOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [menuOpen]);
-
   useEffect(() => () => cancelPendingWipeNavigation(), []);
+
+  const onMenuKeyDown = (event: React.KeyboardEvent) => {
+    if (!menuOpen || event.defaultPrevented || event.key !== 'Escape') return;
+    setMenuOpen(false);
+    toggleRef.current?.focus();
+  };
 
   const isActive = (path: string) => location.pathname === path || location.pathname.startsWith(`${path}/`);
 
@@ -79,14 +79,20 @@ export const Navbar: React.FC<NavbarProps> = () => {
 
         <div className="ml-auto flex items-center gap-4 md:ml-0">
           <VolumeControl />
-          <div className="md:hidden">
-            <HamburgerToggle open={menuOpen} onClick={() => setMenuOpen((open) => !open)} color="#ededed" />
+          <div className="md:hidden" onKeyDown={onMenuKeyDown}>
+            <HamburgerToggle
+              ref={toggleRef}
+              open={menuOpen}
+              controls={menuId}
+              onClick={() => setMenuOpen((open) => !open)}
+              color="#ededed"
+            />
           </div>
         </div>
       </div>
 
       {menuOpen && (
-        <div className="border-t border-line bg-black/95 md:hidden">
+        <div id={menuId} onKeyDown={onMenuKeyDown} className="border-t border-line bg-black/95 md:hidden">
           <ul className="mx-auto max-w-[75rem] px-5 py-2">
             {NAV_ITEMS.map((item) => (
               <li key={item.path} className="border-b border-line last:border-0">

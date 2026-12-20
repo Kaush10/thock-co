@@ -1,34 +1,12 @@
-import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
+import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { narrowScreen, useMediaQuery } from '../hooks/useMediaQuery';
+import { emailDraftUrl, instagramUrl, siteConfig } from '../config/siteConfig';
 import { Kbd, Keyboard, Keycap, LAYOUT_65, LedText } from '../system';
 
 // three.js only loads once the section is close to the screen.
 const Keyboard3D = lazy(() => import('../system/Keyboard3D'));
 
 const MAX = 280;
-const NARROW = '(max-width: 639px)';
-
-export function subscribeNarrow(onChange: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const query = window.matchMedia(NARROW);
-  if (typeof query.addEventListener === 'function') {
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }
-  query.addListener(onChange);
-  return () => query.removeListener(onChange);
-}
-
-export function getNarrowSnapshot() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia(NARROW).matches;
-}
-
-const getNarrowServerSnapshot = () => false;
-
-function useNarrow() {
-  return useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot);
-}
 
 export function normalizeComposerText(value: string, maxLength = MAX): string {
   return value.replace(/\r?\n|\r/g, ' ').slice(0, maxLength);
@@ -89,20 +67,13 @@ function keyIdForChar(char: string) {
   return SHIFTED.get(char) ?? char.toLowerCase();
 }
 
-function mailto(message: string) {
-  const params = new URLSearchParams({ subject: 'hi from thockco.com', body: message });
-  // URLSearchParams encodes spaces as "+", which mail apps show literally.
-  return `${emailUrl}?${params.toString().replace(/\+/g, '%20')}`;
-}
-
 /**
  * "Say hi": an LED display over a keyboard. Whatever the visitor types, on
  * their own keyboard or the one on screen, shows on the display and the keys
  * light up. Enter opens it as an email.
  */
 export function MessageComposer() {
-  const narrow = useNarrow();
-  const ledCols = narrow ? 48 : 96;
+  const narrow = useMediaQuery(narrowScreen);
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
   const [sent, setSent] = useState(false);
@@ -159,7 +130,7 @@ export function MessageComposer() {
 
   const send = () => {
     setSent(true);
-    window.location.href = mailto(text.trim());
+    window.location.href = emailDraftUrl('hi from thockco.com', text.trim());
   };
 
   // Start typing anywhere while this section is on screen and the text goes here.
@@ -172,7 +143,7 @@ export function MessageComposer() {
     let preload: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {
       observer = new IntersectionObserver(([entry]) => {
-        visible = Boolean(entry?.isIntersecting);
+        visible = entry.intersectionRatio >= 0.4;
       }, { threshold: 0.4 });
       observer.observe(section);
       preload = new IntersectionObserver(([entry]) => {
@@ -233,8 +204,7 @@ export function MessageComposer() {
     <div ref={sectionRef} className="flex w-full flex-col items-center">
       <div className="w-full max-w-[52rem]">
         <label className="led-screen block cursor-text" data-live={typing || undefined}>
-          <span className="sr-only">a message to kaush</span>
-          <LedText text={display} cols={ledCols} cursor={focused && !sent} tone={typing || sent ? 'lit' : 'idle'} />
+          <LedText text={display} cols={narrow ? 48 : 96} cursor={focused && !sent} tone={typing || sent ? 'lit' : 'idle'} />
           <textarea
             ref={inputRef}
             value={text}
@@ -244,35 +214,32 @@ export function MessageComposer() {
             onKeyDown={onKeyDown}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
+            aria-label="a message to kaush"
             aria-describedby="say-hi-hint"
-            className="absolute inset-0 h-full w-full resize-none cursor-text bg-transparent text-transparent caret-transparent outline-none focus-visible:outline-none"
+            className="absolute inset-0 h-full w-full resize-none rounded-panel bg-transparent text-transparent caret-transparent"
             spellCheck={false}
             autoComplete="off"
           />
         </label>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
-          <p id="say-hi-hint" className="t-small text-ash/70">
-            {text.length > 0 && (
-              <>
-                <Kbd>enter</Kbd> sends it. <span className="tabular-nums">{text.length} / {MAX}</span>
-              </>
-            )}
+        <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
+          <p id="say-hi-hint" className="t-small flex w-full justify-between gap-3 text-ash sm:w-auto">
+            <span><Kbd>enter</Kbd> sends it.</span>
+            <span className="tabular-nums">{text.length} / {MAX}</span>
           </p>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex w-full flex-wrap justify-center gap-3 sm:w-auto max-sm:[&>button]:grow max-sm:[&>button]:items-center">
             <Keycap
               align="label"
               variant="dark"
               legend={`dm @${siteConfig.contact.instagram}`}
               onClick={() => window.open(instagramUrl, '_blank', 'noopener,noreferrer')}
-              style={{ '--u': '2.75rem' } as React.CSSProperties}
             />
-            <Keycap variant="signal" align="label" legend="send as email" onClick={send} style={{ '--u': '2.75rem' } as React.CSSProperties} />
+            <Keycap variant="signal" align="label" legend="send as email" onClick={send} />
           </div>
         </div>
       </div>
 
-      <div className="relative z-10 -mx-5 mt-6 aspect-[2.1/1] w-[calc(100%+2.5rem)] max-w-[54rem] sm:mx-0 sm:aspect-[2.3/1] sm:w-full md:mt-2">
+      <div className="relative z-10 -mx-5 mt-2 aspect-[2.1/1] w-[calc(100%+2.5rem)] max-w-[54rem] sm:mx-0 sm:aspect-[2.55/1] sm:w-full">
         {webgl ? (
           near && (
             <Keyboard3DErrorBoundary onError={handleUnavailable}>

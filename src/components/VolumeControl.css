@@ -1,15 +1,32 @@
-.volume-control {
-  position: relative;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+.volume-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, 5px);
+  gap: 7px;
+  place-content: center;
+  color: var(--dot-idle);
+}
+
+.volume-toggle span {
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.volume-toggle[aria-pressed="true"] { color: var(--signal); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .volume-toggle[aria-pressed="true"] span {
+    animation: vibrate 2.5s ease-in-out infinite;
+  }
+  @keyframes vibrate {
+    25% { transform: translateY(2px); }
+    75% { transform: translateY(-2px); }
+  }
 }
 
 .volume-canvas {
-  width: 150px; /* Longer base width */
-  height: 50px; /* Increased height for more vertical dots */
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  width: 150px;
+  height: 50px;
   cursor: grab;
 }
 
@@ -17,19 +34,7 @@
   cursor: grabbing;
 }
 
-/* No size change on hover - only content changes */
-.volume-control:hover .volume-canvas {
-  width: 150px; /* Same width */
-  height: 50px; /* Same height */
-}
-
-/* Responsive adjustments */
 @media (max-width: 768px) {
-  .volume-control:hover .volume-canvas {
-    width: 120px;
-    height: 40px;
-  }
-  
   .volume-canvas {
     width: 120px;
     height: 40px;

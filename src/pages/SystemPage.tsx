@@ -9,7 +9,7 @@ const COLORS: [name: string, value: string, role: string][] = [
   ['surface', '#1c1c1e', 'photo stages'],
   ['line', 'white 7%', 'hairlines around panels'],
   ['bone', '#ededed', 'primary text'],
-  ['ash', '#8a8a8e', 'secondary text, labels'],
+  ['ash', '#aaaab0', 'secondary text, labels'],
   ['signal', '#ff00aa', 'live only: playing, lit, open, pressed'],
   ['ember', '#8f0d63', 'signal at rest'],
 ];

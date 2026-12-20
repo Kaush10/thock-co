@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { emailUrl, instagramUrl, siteConfig } from '../config/siteConfig';
+import { useEffect, useRef, useState } from 'react';
+import { narrowScreen, useMediaQuery } from '../hooks/useMediaQuery';
+import { emailDraftUrl, instagramUrl, siteConfig } from '../config/siteConfig';
 import { Keycap, LedText } from '../system';
 
 // A commission request, put together by pressing keys. Each group is a row of
@@ -50,30 +51,6 @@ function compose(choices: Choices, notes: string) {
   return lines.join('\n');
 }
 
-const NARROW = '(max-width: 639px)';
-
-export function subscribeNarrow(onChange: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
-  const query = window.matchMedia(NARROW);
-  if (typeof query.addEventListener === 'function') {
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }
-  query.addListener(onChange);
-  return () => query.removeListener(onChange);
-}
-
-export function getNarrowSnapshot() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia(NARROW).matches;
-}
-
-const getNarrowServerSnapshot = () => false;
-
-function useNarrow() {
-  return useSyncExternalStore(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot);
-}
-
 export function openDmWithClipboard(
   message: string,
   url: string,
@@ -94,16 +71,16 @@ export function openDmWithClipboard(
   );
 }
 
-const SMALL_CAP = { '--u': '2.75rem' } as React.CSSProperties;
-
 export function RequestBuilder() {
-  const narrow = useNarrow();
+  const narrow = useMediaQuery(narrowScreen);
   const [choices, setChoices] = useState<Choices>({});
   const [notes, setNotes] = useState('');
   const [copied, setCopied] = useState(false);
 
   const subject = summary(choices);
   const led = headline(choices);
+  // Fit longer combinations without moving the keys below the display.
+  const ledCols = narrow && led.length <= 10 ? 60 : 96;
   const message = compose(choices, notes);
   const latestMessageRef = useRef(message);
   latestMessageRef.current = message;
@@ -116,8 +93,7 @@ export function RequestBuilder() {
     setChoices((current) => ({ ...current, [group]: current[group] === option ? undefined : option }));
 
   const sendEmail = () => {
-    const params = new URLSearchParams({ subject: subject ? `commission request: ${subject}` : 'commission request', body: message });
-    window.location.href = `${emailUrl}?${params.toString().replace(/\+/g, '%20')}`;
+    window.location.href = emailDraftUrl(subject ? `commission request: ${subject}` : 'commission request', message);
   };
 
   const sendDm = () => {
@@ -143,15 +119,17 @@ export function RequestBuilder() {
       {/* what the request is, at a glance */}
       <div className="border-b border-line p-4 md:p-5">
         <div className="led-screen !p-3.5">
-          <LedText text={led || (narrow ? 'pick keys' : 'pick a few keys')} cols={narrow ? 60 : 96} tone={led ? 'lit' : 'idle'} />
+          <div className="grid items-center max-sm:aspect-[60/9]">
+            <LedText text={led || (narrow ? 'pick keys' : 'pick a few keys')} cols={ledCols} tone={led ? 'lit' : 'idle'} />
+          </div>
         </div>
       </div>
 
       <div className="grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         {/* the keys */}
-        <div className="space-y-6 p-5 md:p-7">
+        <div className="space-y-5 p-4 md:p-6">
           {GROUPS.map((group) => (
-            <fieldset key={group.id}>
+            <fieldset key={group.id} className="min-w-0">
               <legend className="t-small mb-2.5 text-ash">{group.label}</legend>
               <div role="group" aria-label={group.label} className="flex flex-wrap gap-2">
                 {group.options.map((option) => {
@@ -159,13 +137,13 @@ export function RequestBuilder() {
                   return (
                     <Keycap
                       key={option}
+                      className="min-w-max grow basis-1/4 items-center"
                       aria-pressed={on}
                       align="label"
                       variant={on ? 'signal' : 'dark'}
                       down={on}
                       legend={option}
                       onClick={() => toggle(group.id, option)}
-                      style={SMALL_CAP}
                     />
                   );
                 })}
@@ -175,10 +153,10 @@ export function RequestBuilder() {
         </div>
 
         {/* the message it writes */}
-        <div className="flex flex-col gap-5 border-t border-line bg-black/40 p-5 md:border-l md:border-t-0 md:p-7">
+        <div className="flex flex-col gap-5 border-t border-line bg-black/40 p-4 md:border-l md:border-t-0 md:p-6">
           <div>
             <p className="t-small mb-2 text-ash">your message</p>
-            <p className="t-body whitespace-pre-line text-bone/85" aria-live="polite">
+            <p className="t-body whitespace-pre-line text-bone" aria-live="polite">
               {compose(choices, '')}
             </p>
           </div>
@@ -191,14 +169,14 @@ export function RequestBuilder() {
               rows={4}
               maxLength={1200}
               placeholder="the board you're picturing, parts you already have, links, a budget if you have one."
-              className="t-body block w-full resize-y rounded-xl border border-line bg-black/60 px-4 py-3 text-bone placeholder:text-ash/60 focus:border-signal/50 focus:outline-none focus-visible:outline-none"
+              className="t-body block w-full resize-y rounded-xl border border-white/25 bg-black/60 px-4 py-3 text-bone placeholder:text-ash focus:border-signal"
             />
           </label>
 
           <div className="mt-auto space-y-3">
             <div className="flex flex-wrap gap-3">
-              <Keycap variant="signal" align="label" legend="send as email" onClick={sendEmail} style={SMALL_CAP} />
-              <Keycap variant="dark" align="label" legend={`dm @${siteConfig.contact.instagram}`} onClick={sendDm} style={SMALL_CAP} />
+              <Keycap variant="signal" align="label" legend="send as email" onClick={sendEmail} />
+              <Keycap variant="dark" align="label" legend={`dm @${siteConfig.contact.instagram}`} onClick={sendDm} />
             </div>
             <p className="t-caption" aria-live="polite">
               {copied ? 'message copied. paste it into the dm.' : 'email opens with this filled in. dm copies it for you.'}

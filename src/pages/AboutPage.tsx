@@ -44,7 +44,7 @@ export const AboutPage: React.FC = () => (
       <ul className="mt-5 flex flex-wrap gap-3">
         {LINKS.map(({ label, href, icon: Icon }) => (
           <li key={label}>
-            <a href={href} target="_blank" rel="noopener noreferrer" className="keycap" data-variant="dark" data-align="label" style={{ '--u': '2.75rem' } as React.CSSProperties}>
+            <a href={href} target="_blank" rel="noopener noreferrer" className="keycap" data-variant="dark" data-align="label">
               <span className="inline-flex items-center gap-2">
                 <Icon size={15} aria-hidden /> {label}
               </span>

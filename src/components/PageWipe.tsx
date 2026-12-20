@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelPendingWipeNavigation } from '../context/PageWipeContext';
 
-interface PageWipeProps {
-  isDark: boolean;
-}
+const panels = ['var(--ember)', '#2a2a2a', 'var(--void)'];
 
-export const PageWipe: React.FC<PageWipeProps> = ({ isDark }) => {
+export const PageWipe: React.FC = () => {
   const [wipeKey, setWipeKey] = useState(0);
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -36,15 +34,6 @@ export const PageWipe: React.FC<PageWipeProps> = ({ isDark }) => {
   }, []);
 
   if (wipeKey === 0) return null;
-
-  const accent = getComputedStyle(document.documentElement)
-    .getPropertyValue('--interactive-highlight').trim() || (isDark ? '#FF00AA' : '#b89c70');
-  // Dark mode's wipe panel uses a duller pink so it doesn't read as
-  // full-saturation neon against the black/grey panels beside it.
-  const wipeAccent = isDark ? '#8f0d63' : accent;
-  const panels = isDark
-    ? [wipeAccent, '#2a2a2a', '#000000']
-    : [accent, '#c8c8c8', '#eef2f4'];
 
   const animName = direction === 'forward' ? 'page-wipe' : 'page-wipe-reverse';
 

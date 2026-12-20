@@ -72,8 +72,8 @@ async function mount(id, platform = 'Win32') {
   exports.default({ lit: new Set(), live: false, onKey: (key) => typed.push(key) });
   await setImmediate(); // Let the effect finish awaiting font loads.
 
-  function press({ handled, ...overrides } = {}) {
-    const event = Object.assign(new Event('pointerdown', { cancelable: true }), {
+  function press({ handled, type = 'pointerdown', ...overrides } = {}) {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
       pointerType: 'mouse', button: 0, isPrimary: true, clientX: 50, clientY: 50,
       ...overrides,
     });
@@ -91,13 +91,24 @@ async function mount(id, platform = 'Win32') {
 
 const ignored = { typed: [], picks: 0, prevented: 0 };
 
-for (const [pointerType, id] of [['mouse', 'enter'], ['pen', 'a'], ['touch', 'backspace']]) {
+for (const [pointerType, id] of [['mouse', 'enter'], ['pen', 'a']]) {
   test(`primary ${pointerType} hit types ${id} once and prevents default`, async (t) => {
     const { press, unmount } = await mount(id);
     t.after(unmount);
     assert.deepEqual(press({ pointerType }), { typed: [id], picks: 1, prevented: 1 });
   });
 }
+
+test('touch types once on release and scrolling cancels a press', async (t) => {
+  const { press, unmount } = await mount('backspace');
+  t.after(unmount);
+  const touch = { pointerType: 'touch', pointerId: 1 };
+  assert.deepEqual(press(touch), { typed: [], picks: 1, prevented: 1 });
+  press({ ...touch, type: 'pointercancel' });
+  assert.deepEqual(press({ ...touch, type: 'pointerup' }).typed, []);
+  press(touch);
+  assert.deepEqual(press({ ...touch, type: 'pointerup' }).typed, ['backspace']);
+});
 
 test('a primary miss leaves the event alone', async (t) => {
   const { press, unmount } = await mount(null);

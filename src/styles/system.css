@@ -20,7 +20,7 @@
 
   /* ink */
   --bone: #ededed;      /* primary text */
-  --ash: #8a8a8e;       /* secondary text, labels */
+  --ash: #aaaab0;       /* secondary text, labels */
 
   /* signal: only for things that are live (playing, lit, open, pressed) */
   --signal: #ff00aa;
@@ -28,18 +28,13 @@
 
   /* the dot grid every lit element shares */
   --dot-pitch: 8px;
-  --dot-radius: 2.5px;
   --dot-off: #1f1f22;
-  --dot-idle: #6a6a70; /* dots that are on but not lit: prompts, unplayed waveform */
+  --dot-idle: #99999f; /* dots that are on but not lit: prompts, unplayed waveform */
   --dot-glow: drop-shadow(0 0 2.5px var(--signal));
 
   /* motion */
   --press: 80ms;        /* a key going down */
   --release: 140ms;     /* and coming back */
-  --led-step: 70ms;     /* LEDs switch in steps, they don't fade */
-
-  /* legacy names still read by older components */
-  --interactive-highlight: var(--signal);
 }
 
 /* ---- type ------------------------------------------------------------
@@ -81,14 +76,6 @@
   .t-heading { font-size: 1.75rem; }
   .t-subheading { font-size: 1.125rem; }
   .t-lead { font-size: 1rem; line-height: 1.6; }
-}
-
-/* The page backdrop: a faint grid, ruled at five dot pitches. */
-.backdrop-grid {
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
-  background-size: calc(var(--dot-pitch) * 5) calc(var(--dot-pitch) * 5);
 }
 
 /* ---- keycap: the only button style ----------------------------------
@@ -149,7 +136,7 @@
 .keycap .legend-mod { font-size: calc(var(--u) * 0.17); font-weight: 500; white-space: nowrap; }
 .keycap .legend-pair { display: flex; flex-direction: column; gap: calc(var(--u) * 0.07); font-size: calc(var(--u) * 0.21); font-weight: 500; }
 .keycap[data-align='center'] { align-items: center; justify-content: center; text-align: center; }
-.keycap[data-align='label'] { justify-content: center; font-size: calc(var(--u) * 0.29); font-weight: 600; white-space: nowrap; padding-inline: calc(var(--u) * 0.24); }
+.keycap[data-align='label'] { --u: 2.75rem; justify-content: center; font-size: calc(var(--u) * 0.29); font-weight: 600; white-space: nowrap; padding-inline: calc(var(--u) * 0.24); }
 
 /* pressed: the cap drops and its front wall shortens */
 .keycap:active,
@@ -331,7 +318,7 @@
 .scrim::before {
   content: '';
   position: absolute;
-  inset: -1.25rem -2rem;
+  inset: -1.25rem;
   z-index: -1;
   border-radius: 2.5rem;
   background: #000;

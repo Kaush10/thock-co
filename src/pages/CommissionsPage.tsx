@@ -1,34 +1,11 @@
-import { useEffect, useState } from 'react';
-import { GlobeBanner } from '../components/GlobeBanner';
+import { lazy, Suspense } from 'react';
+import { mediaQuery, useMediaQuery } from '../hooks/useMediaQuery';
 import { RequestBuilder } from '../components/RequestBuilder';
 import { siteConfig } from '../config/siteConfig';
 import { LedText } from '../system';
 
-const DESKTOP_GLOBE_QUERY = '(min-width: 1024px)';
-const CHAMPAIGN_MARKER = { lat: 40.1106, lng: -88.2073 };
-
-function useIsDesktopGlobe() {
-  const [matches, setMatches] = useState(() =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia(DESKTOP_GLOBE_QUERY).matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(DESKTOP_GLOBE_QUERY);
-    setMatches(mql.matches);
-    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onChange);
-      return () => mql.removeEventListener('change', onChange);
-    }
-    mql.addListener(onChange);
-    return () => mql.removeListener(onChange);
-  }, []);
-
-  return matches;
-}
+const desktop = mediaQuery('(min-width: 1024px)');
+const GlobeBanner = lazy(() => import('../components/GlobeBanner'));
 
 const STEPS = [
   { title: "tell me what you're after", body: 'press a few keys, add anything else, and send it.' },
@@ -90,7 +67,7 @@ function Steps() {
           </span>
           <div className="pt-1.5">
             <h3 className="t-body text-bone">{step.title}</h3>
-            <p className="t-small mt-1 text-ash/60">{step.body}</p>
+            <p className="t-small mt-1 text-ash">{step.body}</p>
           </div>
         </li>
       ))}
@@ -99,12 +76,12 @@ function Steps() {
 }
 
 export const CommissionsPage: React.FC = () => {
-  const showGlobe = useIsDesktopGlobe();
+  const showGlobe = useMediaQuery(desktop);
 
   return (
-    <div className="mx-auto w-full max-w-[75rem] px-5 pb-24 pt-12 md:px-8 md:pt-16">
+    <div className="mx-auto w-full max-w-[75rem] px-5 pb-24 pt-8 md:px-8 md:pt-16">
       {/* what this is, and whether i'm building */}
-      <header className="grid items-end gap-8 lg:grid-cols-[minmax(0,1fr)_23rem] lg:gap-20">
+      <header className="grid items-end gap-5 lg:grid-cols-[minmax(0,1fr)_23rem] lg:gap-20">
         <div className="scrim">
           <h1 className="t-title">commissions</h1>
           <p className="t-lead mt-5 max-w-[36rem]">
@@ -116,7 +93,7 @@ export const CommissionsPage: React.FC = () => {
       </header>
 
       {/* the request, with how it works alongside */}
-      <div className="mt-14 grid gap-12 border-t border-line pt-12 md:mt-20 md:pt-16 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-14">
+      <div className="mt-8 grid gap-12 border-t border-line pt-6 md:mt-12 md:pt-12 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-14">
         <aside aria-labelledby="steps-title" className="lg:sticky lg:top-24 lg:self-start">
           <div className="scrim">
             <h2 id="steps-title" className="t-subheading">how it works</h2>
@@ -124,14 +101,18 @@ export const CommissionsPage: React.FC = () => {
               <Steps />
             </div>
           </div>
-          <figure className="mt-10 hidden flex-col items-center lg:flex">
-            {showGlobe && <GlobeBanner containerHeight={220} containerWidth={220} glowMarker={CHAMPAIGN_MARKER} />}
+          <figure className="mt-6 hidden flex-col items-center lg:flex">
+            {showGlobe && (
+              <Suspense fallback={<div className="size-[220px]" />}>
+                <GlobeBanner />
+              </Suspense>
+            )}
             <figcaption className="t-caption mt-1">based in champaign, illinois</figcaption>
           </figure>
         </aside>
 
-        <section id="request" aria-labelledby="request-title" className="scroll-mt-24">
-          <h2 id="request-title" className="t-heading scrim mb-6">start a request</h2>
+        <section id="request" aria-labelledby="request-title" className="order-first lg:order-none">
+          <h2 id="request-title" className="t-heading scrim mb-5">start a request</h2>
           <RequestBuilder />
         </section>
       </div>

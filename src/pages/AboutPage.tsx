@@ -1,7 +1,8 @@
 import { Instagram, Linkedin, Youtube } from 'lucide-react';
 import { instagramUrl, siteConfig } from '../config/siteConfig';
 import { builds } from '../data/builds';
-import { Ledger, Panel } from '../system';
+import { photoProps } from '../lib/photo';
+import { Ledger } from '../system';
 
 const LINKS = [
   { label: 'instagram', href: instagramUrl, icon: Instagram },
@@ -10,11 +11,11 @@ const LINKS = [
 ];
 
 export const AboutPage: React.FC = () => (
-  <div className="mx-auto grid w-full max-w-[75rem] gap-12 px-5 pb-24 pt-12 md:px-8 md:pt-16 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-20">
-    <div className="scrim self-start">
-      <h1 className="t-title">about</h1>
+  <div className="frame grid gap-12 pb-24 pt-12 md:pt-16 lg:grid-cols-[1.2fr_1fr] lg:gap-20">
+    <div className="self-start">
+      <p className="eyebrow">about</p>
+      <h1 className="t-title mt-6">hey there, i'm kaush.</h1>
       <div className="t-lead mt-7 max-w-[36rem] space-y-5">
-        <p>hey there, i'm kaush.</p>
         <p>
           i started building custom mechanical keyboards when i was 17. at the time, the difference in
           sound and feel from a prebuilt was mind-blowing, and i was completely captivated by the
@@ -31,20 +32,19 @@ export const AboutPage: React.FC = () => (
     </div>
 
     <aside className="lg:pt-3">
-      <Panel className="!p-6">
-        <Ledger
-          rows={[
-            ['started', 'at 17'],
-            ['boards built', String(builds.length)],
-            ['based in', 'champaign, il'],
-            ['bench', siteConfig.bench === 'open' ? 'open' : 'full'],
-          ]}
-        />
-      </Panel>
-      <ul className="mt-5 flex flex-wrap gap-3">
+      <img {...photoProps('neo-ergo/1', '(min-width: 1024px) 40vw, 100vw')} alt="Neo Ergo in pieces on my workbench" className="mb-7 aspect-[4/3] w-full rounded-stage object-cover" />
+      <Ledger
+        rows={[
+          ['started', 'at 17'],
+          ['boards built', String(builds.length)],
+          ['based in', 'champaign, il'],
+          ['bench', siteConfig.bench === 'open' ? 'open' : 'full'],
+        ]}
+      />
+      <ul className="mt-6 flex flex-wrap gap-6 border-t border-line pt-4">
         {LINKS.map(({ label, href, icon: Icon }) => (
           <li key={label}>
-            <a href={href} target="_blank" rel="noopener noreferrer" className="keycap" data-variant="dark" data-align="label">
+            <a href={href} target="_blank" rel="noopener noreferrer" className="t-small inline-flex min-h-11 items-center hover:text-signal">
               <span className="inline-flex items-center gap-2">
                 <Icon size={15} aria-hidden /> {label}
               </span>

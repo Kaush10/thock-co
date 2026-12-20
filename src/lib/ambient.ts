@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-// Ambient music. Off on every visit until the visitor turns it on; only the
+// Shared volume. Off on every visit until the visitor turns it on; only the
 // volume they chose is remembered. The track isn't downloaded until it first plays.
 
 const SRC = `${import.meta.env.BASE_URL}audio/Spaces.mp3`;
@@ -45,12 +45,39 @@ let state: AmbientState = {
 
 const listeners = new Set<() => void>();
 let audio: HTMLAudioElement | null = null;
+let musicOn = false;
+let keys: { context: AudioContext; output: GainNode } | undefined;
 let fadeFrame = 0;
 let playRequestId = 0;
 
 function emit(next: Partial<AmbientState>) {
   state = { ...state, ...next };
+  if (keys) keys.output.gain.setTargetAtTime(state.on ? state.volume / 100 : 0, keys.context.currentTime, 0.003);
   listeners.forEach((listener) => listener());
+}
+
+/** One output for overlapping strikes. Never initialize audio on a muted visit. */
+export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number) {
+  if (!state.on || typeof AudioContext === 'undefined') return;
+  if (!keys) {
+    try {
+      const context = new AudioContext();
+      const output = context.createGain();
+      output.gain.value = state.volume / 100;
+      output.connect(context.destination);
+      keys = { context, output };
+    } catch {
+      return;
+    }
+  }
+  const { context, output } = keys;
+  if (context.state === 'suspended') void context.resume().catch(() => {});
+  const source = context.createBufferSource();
+  source.buffer = context.createBuffer(1, samples.length, sampleRate);
+  source.buffer.copyToChannel(samples, 0);
+  source.playbackRate.value = 0.99 + Math.random() * 0.02;
+  source.connect(output);
+  source.start();
 }
 
 function fadeTo(target: number, then?: () => void) {
@@ -79,19 +106,20 @@ function fadeTo(target: number, then?: () => void) {
 
 const gain = (volume: number) => (volume / 100) * MAX_GAIN;
 
-export function setAmbientOn(on: boolean) {
+export function setAmbientOn(on: boolean, withMusic = true) {
   if (on === state.on) return;
   const requestId = ++playRequestId;
+  musicOn = on && withMusic;
   emit({ on });
-  if (on) {
+  if (musicOn) {
     cancelAnimationFrame(fadeFrame);
     fadeFrame = 0;
     audio ??= Object.assign(new Audio(SRC), { loop: true, volume: 0 });
     const el = audio;
     el.play().then(
       () => {
-        if (requestId !== playRequestId || !state.on) {
-          if (!state.on) el.pause();
+        if (requestId !== playRequestId) {
+          if (!musicOn) el.pause();
           return;
         }
         fadeTo(gain(state.volume));
@@ -99,12 +127,13 @@ export function setAmbientOn(on: boolean) {
       // Autoplay rules or a missing file: show it as off rather than lie.
       () => {
         if (requestId !== playRequestId) return;
+        musicOn = false;
         emit({ on: false });
       },
     );
   } else {
     fadeTo(0, () => {
-      if (!state.on) audio?.pause();
+      if (!musicOn) audio?.pause();
     });
   }
 }
@@ -124,7 +153,7 @@ export function setAmbientVolume(volume: number) {
   emit({ volume: clamped });
   writeSavedVolume(clamped);
   if (!state.on) setAmbientOn(true);
-  else if (audio) {
+  else if (musicOn && audio) {
     cancelAnimationFrame(fadeFrame);
     fadeFrame = 0;
     audio.volume = gain(clamped);
@@ -133,7 +162,7 @@ export function setAmbientVolume(volume: number) {
 
 /** Quiets the ambient music while something else is playing (e.g. a sound test), then restores it. */
 export function duckAmbient(ducked: boolean) {
-  if (!state.on || !audio) return;
+  if (!musicOn || !audio) return;
   fadeTo(ducked ? gain(state.volume) * 0.15 : gain(state.volume));
 }
 

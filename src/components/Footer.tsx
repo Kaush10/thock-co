@@ -24,10 +24,10 @@ export const Footer: React.FC = () => {
 
   return (
     <footer className="mt-auto border-t border-line">
-      <div className="mx-auto max-w-[75rem] px-5 md:px-8">
+      <div className="frame">
         <div className="flex flex-wrap items-center justify-between gap-x-10 gap-y-6 py-10">
           <div>
-            <p className="font-display text-xl leading-none text-bone">thock&co.</p>
+            <p className="brand">thock&co.</p>
             <p className="t-small mt-2.5 text-ash">keyboards built by kaush.</p>
           </div>
 
@@ -35,17 +35,17 @@ export const Footer: React.FC = () => {
             <ul className="t-small flex flex-wrap gap-x-7 gap-y-3">
               {LINKS.map((link) => (
                 <li key={link.path}>
-                  <Link to={link.path} onClick={(event) => go(event, link.path)} className="text-ash transition-colors hover:text-bone">
+                  <Link to={link.path} onClick={(event) => go(event, link.path)} className="inline-flex min-h-11 items-center text-ash transition-colors hover:text-bone">
                     {link.label}
                   </Link>
                 </li>
               ))}
             </ul>
             <div className="flex items-center gap-3">
-              <a href={instagramUrl} target="_blank" rel="noreferrer" aria-label="Instagram" className="keycap" data-variant="dark" data-align="center" style={{ '--u': '2.5rem' } as React.CSSProperties}>
+              <a href={instagramUrl} target="_blank" rel="noreferrer" aria-label="Instagram" className="round">
                 <Instagram size={16} />
               </a>
-              <a href={emailUrl} aria-label="Email" className="keycap" data-variant="dark" data-align="center" style={{ '--u': '2.5rem' } as React.CSSProperties}>
+              <a href={emailUrl} aria-label="Email" className="round">
                 <Mail size={16} />
               </a>
             </div>

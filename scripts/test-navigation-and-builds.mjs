@@ -291,7 +291,7 @@ describe('PageWipeContext nested-route direction, popstate cancellation, and SSR
       async () => {
         const { navigateWithWipe, cancelPendingWipeNavigation } = await loadPageWipeContext();
 
-        // 1. Browser Back/Forward (popstate) during the 550ms cover delay must cancel pending navigation.
+        // 1. Browser Back/Forward (popstate) during the cover delay must cancel pending navigation.
         navigateWithWipe('/builds/bauer-lite', '/about', (path) => navigated.push(path));
         assert.equal(timers.activeCount, 1);
         assert.equal(mock.listenerCount('popstate'), 1);
@@ -350,11 +350,15 @@ describe('BuildPage stale photo index, bounds, keyboard guards, and note keys (s
     const jsxRuntimeUrl = createJsxRuntimeStub();
     const buildsPath = resolve(ROOT, 'src/data/builds.ts');
     const buildsUrl = toDataUrl(readFileSync(buildsPath, 'utf8'), buildsPath);
+    // Real boards have no published notes yet. Exercise duplicate paragraphs in this fixture.
+    const { builds } = await import(buildsUrl);
+    builds.find(b => b.slug === 'azoth-gmk').notes = ['same note', 'same note'];
     const photoPath = resolve(ROOT, 'src/lib/photo.ts');
     const photoUrlMod = toDataUrl(readFileSync(photoPath, 'utf8'), photoPath);
 
     const reactStub = makeStubUrl(`
       export function useEffect() {}
+      export function useRef() {}
       export function useState(init) {
         const val = ${initialPhotoState ? JSON.stringify(initialPhotoState) : 'typeof init === "function" ? init() : init'};
         return [val, () => {}];
@@ -368,6 +372,7 @@ describe('BuildPage stale photo index, bounds, keyboard guards, and note keys (s
     const systemStub = makeStubUrl(`
       export const Kbd = () => null;
       export const Ledger = () => null;
+      export const KeySampler = () => null;
       export const SoundTest = () => null;
     `);
     const notFoundStub = makeStubUrl(`export const NotFoundPage = () => ({ type: 'not-found', props: {} });`);

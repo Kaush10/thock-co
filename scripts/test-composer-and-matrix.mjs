@@ -139,6 +139,8 @@ async function loadMessageComposer() {
   const systemStub = toDataUrl(
     `export const Kbd = () => null;
      export const Keyboard = () => null;
+     export const useKeySound = () => ({});
+     export const useTestKeys = () => {};
      export const Keycap = () => null;
      export const LedText = () => null;
      export const LAYOUT_65 = ${JSON.stringify(keyboardMod.LAYOUT_65)};`,

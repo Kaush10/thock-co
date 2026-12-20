@@ -1,42 +1,21 @@
-.volume-toggle {
-  display: grid;
-  grid-template-columns: repeat(3, 5px);
-  gap: 7px;
-  place-content: center;
-  color: var(--dot-idle);
+.sound-level {
+  appearance: none;
+  width: clamp(3rem, 12vw, 6rem);
+  height: 44px;
+  cursor: pointer;
+  background:
+    repeating-linear-gradient(to right, transparent 0 2px, var(--void) 2px 5px) center / 100% 14px no-repeat,
+    linear-gradient(to right, var(--signal) var(--level), #737379 var(--level)) center / 100% 14px no-repeat;
 }
-
-.volume-toggle span {
-  height: 5px;
-  border-radius: 50%;
+.sound-level::-webkit-slider-thumb {
+  appearance: none;
+  width: 3px;
+  height: 20px;
   background: currentColor;
 }
-
-.volume-toggle[aria-pressed="true"] { color: var(--signal); }
-
-@media (prefers-reduced-motion: no-preference) {
-  .volume-toggle[aria-pressed="true"] span {
-    animation: vibrate 2.5s ease-in-out infinite;
-  }
-  @keyframes vibrate {
-    25% { transform: translateY(2px); }
-    75% { transform: translateY(-2px); }
-  }
-}
-
-.volume-canvas {
-  width: 150px;
-  height: 50px;
-  cursor: grab;
-}
-
-.volume-canvas:active {
-  cursor: grabbing;
-}
-
-@media (max-width: 768px) {
-  .volume-canvas {
-    width: 120px;
-    height: 40px;
-  }
+.sound-level::-moz-range-thumb {
+  border: none;
+  width: 3px;
+  height: 20px;
+  background: currentColor;
 }

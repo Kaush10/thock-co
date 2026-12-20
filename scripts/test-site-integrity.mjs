@@ -250,7 +250,7 @@ describe('PageWipe rapid-navigation timer cancellation', () => {
         assert.equal(timers.cleared.length, 1, 'first pending navigation timer must be cleared');
         assert.equal(timers.activeCount, 1);
         assert.equal(dispatched.length, 2);
-        assert.equal(PAGE_WIPE_COVER_MS, 550);
+        assert.equal(PAGE_WIPE_COVER_MS, 104);
 
         // Only the latest target route should ever fire
         timers.flushAll();

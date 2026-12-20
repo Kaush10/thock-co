@@ -1,7 +1,7 @@
 import { Component, lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { narrowScreen, useMediaQuery } from '../hooks/useMediaQuery';
 import { emailDraftUrl, instagramUrl, siteConfig } from '../config/siteConfig';
-import { Kbd, Keyboard, Keycap, LAYOUT_65, LedText } from '../system';
+import { Kbd, Keyboard, Keycap, LAYOUT_65, LedText, useKeySound, useTestKeys } from '../system';
 
 // three.js only loads once the section is close to the screen.
 const Keyboard3D = lazy(() => import('../system/Keyboard3D'));
@@ -73,6 +73,10 @@ function keyIdForChar(char: string) {
  * light up. Enter opens it as an email.
  */
 export function MessageComposer() {
+  const { controls, strike } = useKeySound();
+  const [mode, setMode] = useState('sound test');
+  const testing = mode === 'sound test';
+  const physicalKey = useRef(false);
   const narrow = useMediaQuery(narrowScreen);
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
@@ -95,6 +99,7 @@ export function MessageComposer() {
   // stuck lit when the browser never sees it (e.g. after cmd-tab).
   const flash = useCallback((id: string | undefined) => {
     if (!id) return;
+    strike(id);
     setLit((current) => new Set(current).add(id));
     clearTimeout(unlightTimers.current.get(id));
     unlightTimers.current.set(
@@ -109,7 +114,7 @@ export function MessageComposer() {
         });
       }, 170),
     );
-  }, []);
+  }, [strike]);
 
   useEffect(() => {
     const clear = () => {
@@ -132,6 +137,8 @@ export function MessageComposer() {
     setSent(true);
     window.location.href = emailDraftUrl('hi from thockco.com', text.trim());
   };
+
+  useTestKeys(sectionRef, flash, testing);
 
   // Start typing anywhere while this section is on screen and the text goes here.
   // Also start loading the 3D board a screen ahead.
@@ -157,7 +164,7 @@ export function MessageComposer() {
       setNear(true);
     }
     const onKey = (event: KeyboardEvent) => {
-      if (!shouldCaptureComposerKey(event, visible, document.activeElement, document.body, document.documentElement)) {
+      if (testing || !shouldCaptureComposerKey(event, visible, document.activeElement, document.body, document.documentElement)) {
         return;
       }
       event.preventDefault();
@@ -171,10 +178,12 @@ export function MessageComposer() {
       preload?.disconnect();
       window.removeEventListener('keydown', onKey);
     };
-  }, [flash]);
+  }, [flash, testing]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    flash(keyIdFor(event));
+    const id = keyIdFor(event);
+    physicalKey.current = !!id;
+    if (!event.repeat && !event.nativeEvent.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey) flash(id);
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
@@ -183,60 +192,92 @@ export function MessageComposer() {
 
   const onChange = (value: string) => {
     const next = normalizeComposerText(value);
-    if (next.length > text.length) flash(keyIdForChar(next[next.length - 1]));
+    if (!physicalKey.current) {
+      if (next.length > text.length) flash(keyIdForChar(next[next.length - 1]));
+      else if (next.length < text.length) flash('backspace');
+    }
+    physicalKey.current = false;
     setText(next);
   };
 
   // On-screen keys type too.
   const onScreenKey = (id: string) => {
     flash(id);
+    if (testing) return;
     if (id === 'enter') return send();
     if (id === 'backspace') setText((current) => current.slice(0, -1));
     else if (id.length === 1) setText((current) => (current + id).slice(0, MAX));
-    if (!narrow) inputRef.current?.focus({ preventScroll: true });
+    if (!narrow && window.matchMedia('(pointer: fine)').matches) inputRef.current?.focus({ preventScroll: true });
   };
 
-  const typing = focused || text.length > 0;
+  const typing = testing ? lit.size > 0 : focused || text.length > 0;
+  const last = Array.from(lit).pop();
   const prompt = narrow ? 'tap here' : 'type to say hi';
   const display = sent ? 'opening mail' : typing ? text : prompt;
 
   return (
     <div ref={sectionRef} className="flex w-full flex-col items-center">
       <div className="w-full max-w-[52rem]">
-        <label className="led-screen block cursor-text" data-live={typing || undefined}>
-          <LedText text={display} cols={narrow ? 48 : 96} cursor={focused && !sent} tone={typing || sent ? 'lit' : 'idle'} />
-          <textarea
-            ref={inputRef}
-            value={text}
-            maxLength={MAX}
-            rows={1}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={onKeyDown}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            aria-label="a message to kaush"
-            aria-describedby="say-hi-hint"
-            className="absolute inset-0 h-full w-full resize-none rounded-panel bg-transparent text-transparent caret-transparent"
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </label>
-
-        <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
-          <p id="say-hi-hint" className="t-small flex w-full justify-between gap-3 text-ash sm:w-auto">
-            <span><Kbd>enter</Kbd> sends it.</span>
-            <span className="tabular-nums">{text.length} / {MAX}</span>
-          </p>
-          <div className="flex w-full flex-wrap justify-center gap-3 sm:w-auto max-sm:[&>button]:grow max-sm:[&>button]:items-center">
-            <Keycap
-              align="label"
-              variant="dark"
-              legend={`dm @${siteConfig.contact.instagram}`}
-              onClick={() => window.open(instagramUrl, '_blank', 'noopener,noreferrer')}
-            />
-            <Keycap variant="signal" align="label" legend="send as email" onClick={send} />
-          </div>
+        <div className="mx-auto mb-6 flex w-fit rounded-full bg-white/5 p-1 ring-1 ring-line">
+          {['sound test', 'say hi'].map((label) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={mode === label}
+              className="t-small min-h-11 rounded-full px-6 text-ash transition-colors aria-pressed:bg-bone aria-pressed:text-void"
+              onClick={(event) => {
+                setMode(label);
+                if (event.detail) event.currentTarget.blur();
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+        <div className="mb-4">{controls}</div>
+        {testing ? (
+          <div className="led-screen" data-live={typing || undefined}>
+            <LedText text={last === ' ' ? 'space' : last ?? (narrow ? 'tap a key' : 'press a key')} cols={narrow ? 60 : 96} tone={typing ? 'lit' : 'idle'} />
+          </div>
+        ) : (
+          <>
+            <label className="led-screen block cursor-text" data-live={typing || undefined}>
+              <LedText text={display} cols={narrow ? 48 : 96} cursor={focused && !sent} tone={typing || sent ? 'lit' : 'idle'} />
+              <textarea
+                ref={inputRef}
+                value={text}
+                maxLength={MAX}
+                rows={1}
+                onChange={(event) => onChange(event.target.value)}
+                onKeyDown={onKeyDown}
+                onKeyUp={() => { physicalKey.current = false; }}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                aria-label="a message to kaush"
+                aria-describedby="say-hi-hint"
+                className="absolute inset-0 h-full w-full resize-none rounded-panel bg-transparent text-transparent caret-transparent"
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </label>
+
+            <div className="mt-4 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
+              <p id="say-hi-hint" className="t-small flex w-full justify-between gap-3 text-ash sm:w-auto">
+                <span><Kbd>enter</Kbd> sends it.</span>
+                <span className="tabular-nums">{text.length} / {MAX}</span>
+              </p>
+              <div className="flex w-full flex-wrap justify-center gap-3 sm:w-auto max-sm:[&>button]:grow max-sm:[&>button]:items-center">
+                <Keycap
+                  align="label"
+                  variant="dark"
+                  legend={`dm @${siteConfig.contact.instagram}`}
+                  onClick={() => window.open(instagramUrl, '_blank', 'noopener,noreferrer')}
+                />
+                <Keycap variant="signal" align="label" legend="send as email" onClick={send} />
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="relative z-10 -mx-5 mt-2 aspect-[2.1/1] w-[calc(100%+2.5rem)] max-w-[54rem] sm:mx-0 sm:aspect-[2.55/1] sm:w-full">

@@ -31,9 +31,8 @@ export function dispatchPageWipe(fromPath: string, toPath: string) {
   window.dispatchEvent(new CustomEvent('page-wipe', { detail: { direction } }));
 }
 
-// Time until all panels are fully covering — callers delay navigate() by this
-// Last panel (stagger i=2): 40% × 900ms + 2 × 90ms = 360 + 180 = 540ms, +10ms buffer
-export const PAGE_WIPE_COVER_MS = 550;
+// The veil reaches full opacity at 40% of its 260ms transition.
+export const PAGE_WIPE_COVER_MS = 104;
 
 export interface NavigationClickEvent {
   defaultPrevented: boolean;

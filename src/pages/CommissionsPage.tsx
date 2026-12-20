@@ -37,7 +37,7 @@ function StatusSign() {
   const benchOpen = siteConfig.bench === 'open';
   return (
     <figure>
-      <div className="led-screen space-y-1.5">
+      <div className="led-screen max-w-xs space-y-1.5">
         <LedText text="inbox open" cols={60} tone="lit" />
         <LedText text={benchOpen ? 'bench open' : 'bench full'} cols={60} tone={benchOpen ? 'lit' : 'idle'} />
       </div>
@@ -59,14 +59,14 @@ function Steps() {
           )}
           <span
             aria-hidden
-            className={`grid size-9 place-items-center rounded-full bg-panel font-display text-base text-bone ${
+            className={`grid size-9 place-items-center rounded-full bg-panel font-mono text-sm text-bone ${
               i === 0 ? 'shadow-[0_0_0_1.5px_var(--signal),0_0_16px_rgba(255,0,170,0.35)]' : 'shadow-[0_0_0_1px_rgba(255,255,255,0.14)]'
             }`}
           >
             {i + 1}
           </span>
           <div className="pt-1.5">
-            <h3 className="t-body text-bone">{step.title}</h3>
+            <h3 className="t-body font-semibold text-bone">{step.title}</h3>
             <p className="t-small mt-1 text-ash">{step.body}</p>
           </div>
         </li>
@@ -79,11 +79,11 @@ export const CommissionsPage: React.FC = () => {
   const showGlobe = useMediaQuery(desktop);
 
   return (
-    <div className="mx-auto w-full max-w-[75rem] px-5 pb-24 pt-8 md:px-8 md:pt-16">
+    <div className="frame pb-24 pt-8 md:pt-16">
       {/* what this is, and whether i'm building */}
-      <header className="grid items-end gap-5 lg:grid-cols-[minmax(0,1fr)_23rem] lg:gap-20">
-        <div className="scrim">
-          <h1 className="t-title">commissions</h1>
+      <header className="grid items-end gap-5 lg:grid-cols-[minmax(0,1fr)_21rem] lg:gap-20">
+        <div>
+          <h1 className="t-title max-sm:!text-[11vw]">commissions</h1>
           <p className="t-lead mt-5 max-w-[36rem]">
             thock&co. isn't a shop. i build for other people now and then, when it's a board i'd want to
             build anyway. there's no order form: tell me what you're after and i'll quote it.
@@ -93,9 +93,9 @@ export const CommissionsPage: React.FC = () => {
       </header>
 
       {/* the request, with how it works alongside */}
-      <div className="mt-8 grid gap-12 border-t border-line pt-6 md:mt-12 md:pt-12 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-14">
+      <div className="mt-8 grid gap-12 border-t border-line pt-6 md:mt-12 md:pt-12 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-14">
         <aside aria-labelledby="steps-title" className="lg:sticky lg:top-24 lg:self-start">
-          <div className="scrim">
+          <div>
             <h2 id="steps-title" className="t-subheading">how it works</h2>
             <div className="mt-6">
               <Steps />
@@ -111,19 +111,19 @@ export const CommissionsPage: React.FC = () => {
           </figure>
         </aside>
 
-        <section id="request" aria-labelledby="request-title" className="order-first lg:order-none">
-          <h2 id="request-title" className="t-heading scrim mb-5">start a request</h2>
+        <section id="request" aria-labelledby="request-title" className="order-first">
+          <h2 id="request-title" className="t-heading mb-5">start a request</h2>
           <RequestBuilder />
         </section>
       </div>
 
       <section aria-labelledby="questions-title" className="mt-20 border-t border-line pt-12 md:mt-24 md:pt-16">
-        <h2 id="questions-title" className="t-heading scrim">questions</h2>
+        <h2 id="questions-title" className="t-heading">questions</h2>
         <dl className="mt-8 grid gap-x-14 md:grid-cols-2">
           {QUESTIONS.map((item) => (
-            <div key={item.q} className="scrim border-t border-line py-5">
+            <div key={item.q} className="border-t border-line py-5">
               <dt className="t-body text-bone">{item.q}</dt>
-              <dd className="t-small mt-1.5 max-w-[52ch] text-ash">{item.a}</dd>
+              <dd className="t-body mt-2 max-w-[52ch] text-ash">{item.a}</dd>
             </div>
           ))}
         </dl>

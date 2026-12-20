@@ -118,7 +118,7 @@ export function RequestBuilder() {
     <div className="overflow-hidden rounded-panel bg-panel shadow-[0_0_0_1px_var(--line)]">
       {/* what the request is, at a glance */}
       <div className="border-b border-line p-4 md:p-5">
-        <div className="led-screen !p-3.5">
+        <div className="led-screen mx-auto max-w-lg !p-3.5">
           <div className="grid items-center max-sm:aspect-[60/9]">
             <LedText text={led || (narrow ? 'pick keys' : 'pick a few keys')} cols={ledCols} tone={led ? 'lit' : 'idle'} />
           </div>

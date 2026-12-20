@@ -1,5 +1,5 @@
+import { ArrowUpRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { AnimatedHole } from '../components/AnimatedHole';
 import { BuildWallCompact } from '../components/BuildWall';
 import { HomeHero } from '../components/HomeHero';
 import { MessageComposer } from '../components/MessageComposer';
@@ -8,30 +8,26 @@ import { builds } from '../data/builds';
 export const HomePage: React.FC = () => (
   <div className="overflow-x-clip">
     <HomeHero />
-
-    <section id="boards" aria-labelledby="boards-title" className="mx-auto max-w-[75rem] px-5 py-12 md:px-8 md:py-10">
-      <div className="scrim mb-6 md:mb-8">
-        <div className="flex flex-wrap items-center justify-between gap-x-3">
+    <section id="boards" aria-labelledby="boards-title" className="frame py-14 md:py-24">
+      <div className="mb-6 flex items-end justify-between gap-4 md:mb-9">
+        <div>
           <h2 id="boards-title" className="t-heading">my boards</h2>
-          <Link to="/builds" className="t-small py-3 text-bone underline decoration-white/40 underline-offset-4 hover:decoration-white">
-            all {builds.length} builds
-          </Link>
+          <p className="t-body mt-3 text-ash">photos, parts and a sound test for each.</p>
         </div>
-        <p className="t-body mt-1 text-ash">photos, parts and a sound test for each.</p>
+        <Link to="/builds" className="t-small inline-flex min-h-11 shrink-0 items-center gap-2 hover:text-signal">
+          all {builds.length} builds <ArrowUpRight size={16} />
+        </Link>
       </div>
       <BuildWallCompact builds={builds} />
     </section>
-
-    <section aria-labelledby="say-hi-title" className="relative px-5 pt-16 md:px-8 md:pt-24">
-      <h2 id="say-hi-title" className="sr-only">
-        say hi
-      </h2>
-      <div className="relative z-10 mx-auto max-w-[75rem]">
-        <MessageComposer />
-      </div>
-      {/* The board floats over the hole; the hole tucks up under it. */}
-      <div className="relative z-0 -mx-5 -mt-[16vw] md:-mx-8">
-        <AnimatedHole />
+    <section id="sound-test" aria-label="sound test and say hi" className="instrument border-y border-line px-5 py-12 md:py-20">
+      <MessageComposer />
+    </section>
+    <section className="frame grid items-start gap-6 py-16 md:grid-cols-2 md:gap-16 md:py-28">
+      <h2 className="t-heading">to touch and to feel is deeply human. it's something i've always believed defines our connection to the world.</h2>
+      <div>
+        <p className="t-lead max-w-[43ch]">to me, a keyboard is the most personal interface we have with the digital world, and beyond that a sensory experience: a fusion of sound and feel.</p>
+        <Link to="/about" className="t-small mt-4 inline-flex min-h-11 items-center gap-2 hover:text-signal">about <ArrowUpRight size={16} /></Link>
       </div>
     </section>
   </div>

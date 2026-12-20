@@ -129,13 +129,12 @@ async function loadKeyboard() {
   return loadTsModule('src/system/Keyboard.tsx', { './Keycap': keycapUrl });
 }
 
+const configPath = resolve(ROOT, 'src/config/siteConfig.ts');
+const configUrl = toDataUrl(readFileSync(configPath, 'utf8'), configPath);
+const mediaPath = resolve(ROOT, 'src/hooks/useMediaQuery.ts');
+const mediaUrl = toDataUrl(readFileSync(mediaPath, 'utf8'), mediaPath);
+
 async function loadMessageComposer() {
-  const siteConfigStub = toDataUrl(
-    `export const emailUrl = 'mailto:test@example.com';
-     export const instagramUrl = 'https://instagram.com/example';
-     export const siteConfig = { contact: { instagram: 'example' } };`,
-    'siteConfig.stub.ts',
-  );
   const keyboardMod = await loadKeyboard();
   const systemStub = toDataUrl(
     `export const Kbd = () => null;
@@ -147,26 +146,22 @@ async function loadMessageComposer() {
   );
   const keyboard3dStub = toDataUrl(`export default function Keyboard3D() { return null; }`, 'keyboard3d.stub.ts');
   return loadTsModule('src/components/MessageComposer.tsx', {
-    '../config/siteConfig': siteConfigStub,
+    '../hooks/useMediaQuery': mediaUrl,
+    '../config/siteConfig': configUrl,
     '../system': systemStub,
     '../system/Keyboard3D': keyboard3dStub,
   });
 }
 
 async function loadRequestBuilder() {
-  const siteConfigStub = toDataUrl(
-    `export const emailUrl = 'mailto:test@example.com';
-     export const instagramUrl = 'https://instagram.com/example';
-     export const siteConfig = { contact: { instagram: 'example' } };`,
-    'siteConfig.stub.ts',
-  );
   const systemStub = toDataUrl(
     `export const Keycap = () => null;
      export const LedText = () => null;`,
     'system.stub.ts',
   );
   return loadTsModule('src/components/RequestBuilder.tsx', {
-    '../config/siteConfig': siteConfigStub,
+    '../hooks/useMediaQuery': mediaUrl,
+    '../config/siteConfig': configUrl,
     '../system': systemStub,
   });
 }
@@ -383,11 +378,11 @@ describe('MessageComposer.tsx input, narrow store, ErrorBoundary, and cleanup ha
   });
 
   it('handles narrow matchMedia subscription safely with or without window and enforces hoisted store + ErrorBoundary + observer/timer cleanup', async () => {
-    const { subscribeNarrow, getNarrowSnapshot } = await loadMessageComposer();
+    const { narrowScreen } = await import(mediaUrl);
 
     await withGlobals({ window: undefined }, () => {
-      assert.equal(getNarrowSnapshot(), false);
-      const unsub = subscribeNarrow(() => {});
+      assert.equal(narrowScreen.getSnapshot(), false);
+      const unsub = narrowScreen.subscribe(() => {});
       assert.doesNotThrow(() => unsub());
     });
 
@@ -406,18 +401,18 @@ describe('MessageComposer.tsx input, narrow store, ErrorBoundary, and cleanup ha
     };
 
     await withGlobals({ window: { matchMedia: () => mockMql } }, () => {
-      assert.equal(getNarrowSnapshot(), true);
+      assert.equal(narrowScreen.getSnapshot(), true);
       const handler = () => {};
-      const unsub = subscribeNarrow(handler);
+      const unsub = narrowScreen.subscribe(handler);
       assert.equal(listeners.size, 1);
       matches = false;
-      assert.equal(getNarrowSnapshot(), false);
+      assert.equal(narrowScreen.getSnapshot(), false);
       unsub();
       assert.equal(listeners.size, 0);
     });
 
     const source = readFileSync(resolve(ROOT, 'src/components/MessageComposer.tsx'), 'utf8');
-    assert.match(source, /useSyncExternalStore\(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot\)/);
+    assert.match(source, /useMediaQuery\(narrowScreen\)/);
     assert.match(source, /class Keyboard3DErrorBoundary extends Component/);
     assert.match(source, /<Keyboard3DErrorBoundary onError=\{handleUnavailable\}>/);
     assert.match(source, /preload\?\.disconnect\(\)/);
@@ -427,7 +422,7 @@ describe('MessageComposer.tsx input, narrow store, ErrorBoundary, and cleanup ha
 
 describe('RequestBuilder.tsx synchronous DM popup, copied reset, narrow store, and toggle ARIA', () => {
   it('opens Instagram synchronously before awaiting clipboard and handles clipboard failures cleanly', async () => {
-    const { openDmWithClipboard, subscribeNarrow, getNarrowSnapshot } = await loadRequestBuilder();
+    const { openDmWithClipboard } = await loadRequestBuilder();
 
     const order = [];
     let resolveCopy;
@@ -481,16 +476,11 @@ describe('RequestBuilder.tsx synchronous DM popup, copied reset, narrow store, a
       false,
     );
     assert.equal(openedOnMissing, true);
-
-    await withGlobals({ window: undefined }, () => {
-      assert.equal(getNarrowSnapshot(), false);
-      assert.doesNotThrow(() => subscribeNarrow(() => {})());
-    });
   });
 
   it('resets copied when message changes, hoists matchMedia store, and uses role="group" + aria-pressed', () => {
     const source = readFileSync(resolve(ROOT, 'src/components/RequestBuilder.tsx'), 'utf8');
-    assert.match(source, /useSyncExternalStore\(subscribeNarrow, getNarrowSnapshot, getNarrowServerSnapshot\)/);
+    assert.match(source, /useMediaQuery\(narrowScreen\)/);
     assert.match(source, /useEffect\(\(\) => \{\s*setCopied\(false\);\s*\}, \[message\]\)/);
     assert.match(source, /role="group"/);
     assert.match(source, /aria-pressed=\{on\}/);

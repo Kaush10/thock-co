@@ -20,10 +20,10 @@ function BuildTile({ build, large, layout, sizes }: { build: Build; large: boole
         loading="lazy"
         className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
       />
-      <div aria-hidden className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 flex flex-col items-start gap-1 p-3.5 sm:flex-row sm:items-end sm:justify-between sm:gap-4 md:p-5">
-        <h3 className={`${large ? 't-heading' : 't-subheading'} !text-white/60`}>{build.title}</h3>
-        <span className="t-caption shrink-0 !text-bone/70">{build.built}</span>
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-[55%] min-h-28 bg-gradient-to-t from-black/95 via-black/50 to-transparent" />
+      <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 p-3.5 lg:p-4">
+        <h3 className={`${large ? 't-heading' : 't-subheading'} !text-white`}>{build.title}</h3>
+        <span className="t-caption shrink-0 !text-white/85">{build.built}</span>
       </div>
     </Link>
   );
@@ -49,7 +49,7 @@ export function BuildWall({ builds }: { builds: Build[] }) {
             sizes={feature ? '(min-width: 768px) 60vw, 100vw' : '(min-width: 768px) 30vw, 50vw'}
             layout={
               feature
-                ? 'col-span-2 aspect-[4/5] md:col-span-4 md:row-span-2 md:aspect-auto'
+                ? 'col-span-2 aspect-[4/3] md:col-span-4 md:row-span-2 md:aspect-auto'
                 : `${wide ? 'col-span-2 aspect-[2/1]' : 'aspect-[4/5]'} md:col-span-2 md:aspect-[4/3]`
             }
           />
@@ -75,7 +75,7 @@ export function compactTileLayout(index: number, total: number): string {
 export function BuildWallCompact({ builds }: { builds: Build[] }) {
   if (!builds.length) return null;
   return (
-    <div className="-mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] md:mx-0 md:grid md:grid-flow-dense md:grid-cols-5 md:grid-rows-[repeat(2,clamp(8.5rem,25vh,14rem))] md:gap-4 md:overflow-visible md:p-0">
+    <div className="-mx-5 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 py-2 [scrollbar-width:none] md:mx-0 md:grid md:grid-flow-dense md:grid-cols-5 md:grid-rows-[repeat(2,clamp(8.5rem,25vh,14rem))] md:gap-4 md:overflow-visible md:p-0">
       {builds.map((build, i) => (
         <BuildTile
           key={build.slug}

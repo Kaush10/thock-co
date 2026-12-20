@@ -84,56 +84,19 @@ function useHumanTyping(target: string) {
  * The tilting photo card: it traces the corners of a rectangle on a loop,
  * leans toward the pointer on hover, and swaps to the next board on each edge.
  */
-function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
+function SlideCard() {
   const cardRef = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(0);
-  const onSlideRef = useRef(onSlide);
-  onSlideRef.current = onSlide;
-
   useEffect(() => {
     const card = cardRef.current;
     if (!card) return;
 
     let inView = true;
     let pageVisible = !document.hidden;
-    const isActive = () => inView && pageVisible;
+    const link = card.closest('a')!;
+    const isActive = () => inView && pageVisible && !link.matches(':focus, :hover');
 
-    if (prefersReducedMotion()) {
-      let id: ReturnType<typeof setInterval> | null = null;
-      const sync = () => {
-        if (isActive()) {
-          if (id === null) {
-            id = setInterval(() => setIndex((i) => (i + 1) % builds.length), SLIDE_MS * 2);
-          }
-        } else if (id !== null) {
-          clearInterval(id);
-          id = null;
-        }
-      };
-
-      const onVisibilityChange = () => {
-        pageVisible = !document.hidden;
-        sync();
-      };
-      document.addEventListener('visibilitychange', onVisibilityChange);
-
-      const observer =
-        typeof IntersectionObserver !== 'undefined'
-          ? new IntersectionObserver(([entry]) => {
-              inView = entry.isIntersecting;
-              sync();
-            })
-          : null;
-      observer?.observe(card);
-      sync();
-
-      return () => {
-        if (id !== null) clearInterval(id);
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        observer?.disconnect();
-      };
-    }
-
+    const reduced = prefersReducedMotion();
     const perspective = 1800;
     const max = 9;
     const hoverMax = 7;
@@ -143,7 +106,7 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
     const apply = () => {
       card.style.transform = `perspective(${perspective}px) rotateX(${obj.rx + hover.rx}deg) rotateY(${obj.ry + hover.ry}deg)`;
     };
-    apply();
+    if (!reduced) apply();
 
     let edge = 0;
     let alive = true;
@@ -154,6 +117,10 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
     const runEdge = () => {
       if (!alive || !isActive()) return;
       setIndex((i) => (i + 1) % builds.length);
+      if (reduced) {
+        sync();
+        return;
+      }
       const [ex, ey] = edges[edge];
       const rampRx = obj.rx + (ex - obj.rx) * 0.12;
       const rampRy = obj.ry + (ey - obj.ry) * 0.12;
@@ -184,7 +151,7 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
           startTimer = setTimeout(() => {
             startTimer = null;
             runEdge();
-          }, SLIDE_MS);
+          }, reduced ? SLIDE_MS * 2 : SLIDE_MS);
         }
         hoverTween?.resume();
       } else {
@@ -235,8 +202,12 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
         },
       });
     };
-    card.addEventListener('mousemove', onMove);
-    card.addEventListener('mouseleave', onLeave);
+    if (!reduced) {
+      card.addEventListener('mousemove', onMove);
+      card.addEventListener('mouseleave', onLeave);
+    }
+    const events = ['focus', 'blur', 'mouseenter', 'mouseleave'];
+    events.forEach((event) => link.addEventListener(event, sync));
     sync();
 
     return () => {
@@ -246,46 +217,52 @@ function SlideCard({ onSlide }: { onSlide: (index: number) => void }) {
       hoverTween?.kill();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       observer?.disconnect();
+      events.forEach((event) => link.removeEventListener(event, sync));
       card.removeEventListener('mousemove', onMove);
       card.removeEventListener('mouseleave', onLeave);
     };
   }, []);
 
-  useEffect(() => onSlideRef.current(index), [index]);
-
   const build = builds[index];
   return (
-    <Link to={`/builds/${build.slug}`} aria-label={`see ${build.title}`} className="block rounded-stage">
-      <div
-        ref={cardRef}
-        className="relative aspect-[4/5] w-full overflow-hidden rounded-stage bg-surface shadow-[0_0_0_1px_var(--line),0_40px_90px_rgba(0,0,0,0.6)] will-change-transform"
-      >
-        {builds.map((b, i) => (
-          <img
-            key={b.slug}
-            {...photoProps(b.image, '(min-width: 1024px) 20rem, 90vw')}
-            alt=""
-            loading={i === 0 ? 'eager' : 'lazy'}
-            className="absolute inset-0 h-full w-full object-cover transition-opacity duration-700"
-            style={{ opacity: i === index ? 1 : 0 }}
-          />
-        ))}
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/70 to-transparent" />
+    <div className="mx-auto w-full max-w-md lg:mx-0 lg:justify-self-end">
+      <Link to={`/builds/${build.slug}`} aria-label={`see ${build.title}`} className="block rounded-stage">
+        <div
+          ref={cardRef}
+          className="relative aspect-[3/2] w-full lg:aspect-[4/5] overflow-hidden rounded-stage bg-surface shadow-[0_0_0_1px_var(--line),0_40px_90px_rgba(0,0,0,0.6)] will-change-transform"
+        >
+          {builds.map((b, i) => (
+            <img
+              key={b.slug}
+              {...photoProps(b.image, '(min-width: 1024px) 24rem, (min-width: 640px) 28rem, 90vw')}
+              alt=""
+              loading={i === 0 ? 'eager' : 'lazy'}
+              className="absolute inset-0 h-full w-full object-cover transition-opacity duration-700"
+              style={{ opacity: i === index ? 1 : 0 }}
+            />
+          ))}
+          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/70 to-transparent" />
+        </div>
+      </Link>
+      <div className="mt-4 flex items-center gap-3">
+        <div className="min-w-0 flex-1 rounded-md bg-panel p-2 shadow-[0_0_0_1px_var(--line)]">
+          <LedText text={build.title} cols={60} />
+        </div>
+        <span className="t-caption tabular-nums">
+          {String(index + 1).padStart(2, '0')} / {String(builds.length).padStart(2, '0')}
+        </span>
       </div>
-    </Link>
+    </div>
   );
 }
 
 export function HomeHero() {
   const typed = useHumanTyping(TYPED);
-  const [slide, setSlide] = useState(0);
-
-  const current = builds[slide];
   return (
-    <section className="mx-auto grid max-w-[75rem] items-center gap-12 px-5 py-12 md:py-16 lg:min-h-[calc(100svh-4rem)] md:px-8 lg:grid-cols-[minmax(0,1fr)_20rem] lg:gap-24">
+    <section className="mx-auto grid max-w-[75rem] items-center gap-6 px-5 py-8 md:gap-12 md:px-8 md:py-16 lg:min-h-[calc(100svh-4rem)] lg:grid-cols-[minmax(0,1fr)_min(34vw,24rem)] lg:gap-20">
       <div className="scrim">
         <h1 className="t-display">thock&co.</h1>
-        <div aria-hidden className="t-lead mt-7 max-w-[34rem] space-y-4">
+        <div aria-hidden className="t-lead mt-5 max-w-[34rem] space-y-3 md:mt-7 md:space-y-4">
           {LEAD.map((paragraph) => (
             <p key={paragraph}>{paragraph}</p>
           ))}
@@ -300,7 +277,7 @@ export function HomeHero() {
           </p>
         </div>
         <p className="sr-only">{INTRO}</p>
-        <a href="#boards" className="t-small mt-9 inline-flex items-center gap-3 text-ash transition-colors hover:text-bone">
+        <a href="#boards" className="t-small mt-4 inline-flex min-h-11 items-center gap-3 text-bone underline decoration-white/40 underline-offset-4 hover:decoration-white md:mt-6">
           <span aria-hidden className="flex flex-col gap-1">
             {[0, 1, 2].map((i) => (
               <span key={i} className="led-chase block size-1 rounded-full bg-current" style={{ animationDelay: `${i * 160}ms` }} />
@@ -310,17 +287,7 @@ export function HomeHero() {
         </a>
       </div>
 
-      <div className="mx-auto w-full max-w-[20rem] lg:mx-0 lg:justify-self-end">
-        <SlideCard onSlide={setSlide} />
-        <div className="mt-4 flex items-center gap-3">
-          <div className="min-w-0 flex-1 rounded-md bg-panel p-2 shadow-[0_0_0_1px_var(--line)]">
-            <LedText text={current.title} cols={60} />
-          </div>
-          <span className="t-caption tabular-nums">
-            {String(slide + 1).padStart(2, '0')} / {String(builds.length).padStart(2, '0')}
-          </span>
-        </div>
-      </div>
+      <SlideCard />
     </section>
   );
 }

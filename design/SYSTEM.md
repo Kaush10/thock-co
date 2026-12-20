@@ -30,7 +30,7 @@ Code: tokens in `src/styles/system.css` and `tailwind.config.js`; components in 
 | surface | #1c1c1e | photo stages |
 | line | white 7% | hairlines around panels |
 | bone | #ededed | primary text |
-| ash | #8a8a8e | secondary text, labels |
+| ash | #aaaab0 | secondary text, labels |
 | signal | #ff00aa | live only |
 | ember | #8f0d63 | signal at rest (page wipe) |
 

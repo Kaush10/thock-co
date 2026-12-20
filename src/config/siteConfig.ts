@@ -10,20 +10,13 @@ export const siteConfig = {
    * is "full" when you aren't taking builds and "open" when you are.
    */
   bench: 'full' as 'full' | 'open',
-  theme: {
-    vars: {
-      '--c-glass': '#bbbbbc',
-      '--c-light': '#fff',
-      '--c-dark': '#000',
-      '--c-content': '#e1e1e1',
-      '--c-action': '#03d5ff',
-      '--c-bg': '#1b1b1d',
-      '--glass-reflex-dark': '2',
-      '--glass-reflex-light': '0.3',
-      '--saturation': '150%',
-    },
-  },
 };
 
 export const instagramUrl = `https://instagram.com/${siteConfig.contact.instagram}`;
 export const emailUrl = `mailto:${siteConfig.contact.email}`;
+
+export function emailDraftUrl(subject: string, body: string) {
+  const params = new URLSearchParams({ subject, body });
+  // URLSearchParams encodes spaces as "+", which mail apps show literally.
+  return `${emailUrl}?${params.toString().replace(/\+/g, '%20')}`;
+}

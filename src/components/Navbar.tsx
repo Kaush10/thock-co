@@ -12,10 +12,6 @@ const NAV_ITEMS = [
 ];
 const WIPED_PAGES = ['/', ...NAV_ITEMS.map((item) => item.path)];
 
-interface NavbarProps {
-  isDark: boolean;
-}
-
 /** The current page is marked with a lit LED, like a selector switch. */
 function Led({ on }: { on: boolean }) {
   return (
@@ -27,7 +23,7 @@ function Led({ on }: { on: boolean }) {
   );
 }
 
-export const Navbar: React.FC<NavbarProps> = () => {
+export const Navbar: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -56,7 +52,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
 
   return (
     <nav className="navbar-glass sticky top-0 z-[10000] border-b border-line bg-black/75 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[75rem] items-center gap-6 px-5 md:px-8">
+      <div className="mx-auto flex h-16 max-w-[75rem] items-center gap-2 px-5 md:gap-6 md:px-8">
         <Link to="/" onClick={(event) => go(event, '/')} className="font-display text-xl leading-none text-bone hover:opacity-80">
           thock&co.
         </Link>
@@ -77,7 +73,7 @@ export const Navbar: React.FC<NavbarProps> = () => {
           ))}
         </ul>
 
-        <div className="ml-auto flex items-center gap-4 md:ml-0">
+        <div className="-mr-3 ml-auto flex items-center gap-1 md:mx-0">
           <VolumeControl />
           <div className="md:hidden" onKeyDown={onMenuKeyDown}>
             <HamburgerToggle

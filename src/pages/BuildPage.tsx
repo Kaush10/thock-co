@@ -123,7 +123,7 @@ export const BuildPage: React.FC = () => {
             <p className="t-caption mt-2">built {build.built}</p>
           </div>
 
-          <SoundTest key={build.slug} src={soundUrl(build.slug)} />
+          <SoundTest key={build.slug} src={import.meta.env?.RECORDED_BUILDS.includes(build.slug) ? soundUrl(build.slug) : undefined} />
 
           <Ledger rows={build.parts} className="scrim" />
         </aside>

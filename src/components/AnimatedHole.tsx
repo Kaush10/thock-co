@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { useSiteConfig } from '../context/SiteConfigContext';
 
 // Renders the "hole" — a funnel of rings with particles rising out of it.
 // Styling for the wrapper, aura and overlay lives under `a-hole` in globals.css.
@@ -16,25 +15,6 @@ type Disc = { x: number; y: number; w: number; h: number; p: number };
 type Point = { x: number; y: number };
 type Particle = { x: number; sx: number; dx: number; y: number; vy: number; r: number; c: string };
 
-type Palette = {
-  line: string;
-  particle: (opacity: number) => string;
-  gradient: [string, string];
-};
-
-const PALETTES: Record<'dark' | 'light', Palette> = {
-  dark: {
-    line: '#444',
-    particle: (o) => `rgba(255,255,255,${o})`,
-    gradient: ['#000', '#1a002a'],
-  },
-  light: {
-    line: '#7C4B2A',
-    particle: (o) => `rgba(124,75,42,${o})`,
-    gradient: ['#fff', '#f5e9e2'],
-  },
-};
-
 const TOTAL_DISCS = 100;
 const TOTAL_LINES = 100;
 const TOTAL_PARTICLES = 100;
@@ -42,7 +22,7 @@ const TOTAL_PARTICLES = 100;
 const lerp = (start: number, end: number, p: number) => start + (end - start) * p;
 const easeInExpo = (p: number) => (p === 0 ? 0 : Math.pow(2, 10 * p - 10));
 
-function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palette) {
+function createHole(host: HTMLElement, canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d')!;
   let width = 0;
   let height = 0;
@@ -75,7 +55,7 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
       y: start ? area.h * Math.random() : area.h,
       vy: 0.5 + Math.random(),
       r: 0.5 + Math.random() * 4,
-      c: palette.particle(Math.random()),
+      c: `rgba(255,255,255,${Math.random()})`,
     };
   };
 
@@ -97,8 +77,8 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
       ch / 2,
       Math.max(cw, ch) * 0.7,
     );
-    bgGradient.addColorStop(0, palette.gradient[0]);
-    bgGradient.addColorStop(1, palette.gradient[1]);
+    bgGradient.addColorStop(0, '#000');
+    bgGradient.addColorStop(1, '#1a002a');
 
     startDisc = { x: width * 0.5, y: height * 0.45, w: width * 0.75, h: height * 0.7, p: 0 };
     endDisc = { x: width * 0.5, y: height * 0.95, w: 0, h: 0, p: 1 };
@@ -148,7 +128,7 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
     }
     linesCanvas = nextLinesCanvas!;
     if (lctx) {
-      lctx.strokeStyle = palette.line;
+      lctx.strokeStyle = '#444';
       lctx.lineWidth = 2;
       for (const line of lines) {
         lctx.save();
@@ -202,7 +182,7 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
 
     ctx.save();
     ctx.scale(dpi, dpi);
-    ctx.strokeStyle = palette.line;
+    ctx.strokeStyle = '#444';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(startDisc.x, startDisc.y, startDisc.w, startDisc.h, 0, 0, Math.PI * 2);
@@ -236,14 +216,13 @@ function createHole(host: HTMLElement, canvas: HTMLCanvasElement, palette: Palet
 export const AnimatedHole: React.FC = () => {
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { isDark } = useSiteConfig();
 
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
     if (!host || !canvas) return;
 
-    const hole = createHole(host, canvas, PALETTES[isDark ? 'dark' : 'light']);
+    const hole = createHole(host, canvas);
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let frame = 0;
     let visible = true;
@@ -291,7 +270,7 @@ export const AnimatedHole: React.FC = () => {
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
     };
-  }, [isDark]);
+  }, []);
 
   return (
     <div className="relative w-full" style={{ aspectRatio: '4 / 1', height: 'auto', minHeight: '200px', maxHeight: '600px' }}>

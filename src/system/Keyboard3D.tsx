@@ -135,24 +135,24 @@ function legendTexture(
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = ink;
   ctx.textBaseline = 'top';
-  const pad = 0.075 * LEGEND_PX;
+  const pad = 0.12 * LEGEND_PX;
   const font = (weight: number, size: number) =>
     `${weight} ${Math.round(size * LEGEND_PX)}px Inter, "Helvetica Neue", Arial, sans-serif`;
 
   if (key.shift) {
-    ctx.font = font(600, 0.17);
+    ctx.font = font(600, 0.2);
     ctx.fillText(key.shift, pad, pad);
-    ctx.fillText(key.legend, pad, pad + 0.22 * LEGEND_PX);
+    ctx.fillText(key.legend, pad, pad + 0.21 * LEGEND_PX);
   } else if (key.align === 'center') {
-    ctx.font = font(600, 0.22);
+    ctx.font = font(600, 0.3);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(key.legend, canvas.width / 2, canvas.height / 2);
   } else if (key.legend.length > 1) {
-    ctx.font = font(600, 0.135);
-    ctx.fillText(key.legend, pad, pad);
+    ctx.font = font(600, 0.16);
+    ctx.fillText(key.legend, pad, pad, canvas.width - 2 * pad);
   } else if (key.legend) {
-    ctx.font = font(600, 0.27);
+    ctx.font = font(700, 0.34);
     ctx.fillText(key.legend, pad, pad);
   }
 
@@ -191,7 +191,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   const envTarget = pmrem.fromScene(room, 0.04);
   room.dispose();
   scene.environment = envTarget.texture;
-  scene.environmentIntensity = 0.42;
+  scene.environmentIntensity = 0.32;
 
   const disposables: { dispose: () => void }[] = [envTarget, pmrem];
   const own = <T extends { dispose: () => void }>(thing: T) => (disposables.push(thing), thing);
@@ -267,7 +267,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   });
 
   // Light: a soft key light from the upper left, a cool fill, and pink from the hole below.
-  const key = new THREE.DirectionalLight('#ffffff', 2.1);
+  const key = new THREE.DirectionalLight('#ffffff', 1.6);
   key.position.set(-6, 13, 7);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -306,8 +306,8 @@ function buildScene(renderer: THREE.WebGLRenderer) {
 }
 
 const FOV = 26;
-const ELEVATION = THREE.MathUtils.degToRad(35);
-const BASE_YAW = THREE.MathUtils.degToRad(-3.5);
+const ELEVATION = THREE.MathUtils.degToRad(58);
+const BASE_YAW = THREE.MathUtils.degToRad(-2);
 
 /**
  * Renders the board into a canvas sized by its container. Keys whose ids are
@@ -339,7 +339,7 @@ export default function Keyboard3D({
 
     const start = async () => {
       // Legends are drawn into textures, so the font has to be ready first.
-      await Promise.all([document.fonts.load('600 40px Inter'), document.fonts.load('500 40px Inter')]).catch(() => {});
+      await Promise.all([document.fonts.load('600 40px Inter'), document.fonts.load('700 40px Inter')]).catch(() => {});
       if (cancelled) return;
 
       let renderer: THREE.WebGLRenderer;
@@ -375,7 +375,7 @@ export default function Keyboard3D({
         camera.aspect = aspect;
         const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
         // Far enough back that the case fits the width with a margin, and its depth the height.
-        const byWidth = ((BOARD_W + CASE_MARGIN * 2) * 0.6) / (tan * aspect);
+        const byWidth = ((BOARD_W + CASE_MARGIN * 2) * 0.565) / (tan * aspect);
         const byHeight = 3.1 / tan;
         const distance = Math.max(byWidth, byHeight);
         camera.position.set(0, Math.sin(ELEVATION) * distance, Math.cos(ELEVATION) * distance).add(target);
@@ -419,6 +419,13 @@ export default function Keyboard3D({
         hovered = null;
         canvas.style.cursor = '';
       };
+      // A browser scroll cancels the touch instead of releasing it. Only commit taps.
+      let tap: { pointerId: number; key: string } | undefined;
+      const finishTouch = (event: PointerEvent) => {
+        if (!tap || tap.pointerId !== event.pointerId) return;
+        if (event.type === 'pointerup' && !event.defaultPrevented) state.current.onKey?.(tap.key);
+        tap = undefined;
+      };
       const onDown = (event: PointerEvent) => {
         if (!state.current.onKey || event.defaultPrevented || event.isPrimary === false || event.button !== 0) return;
         // On macOS, Control-click opens the context menu even with the primary button.
@@ -426,7 +433,8 @@ export default function Keyboard3D({
         const hit = pick(event.clientX, event.clientY);
         if (hit) {
           event.preventDefault();
-          state.current.onKey(hit.id);
+          if (event.pointerType === 'touch') tap = { pointerId: event.pointerId, key: hit.id };
+          else state.current.onKey(hit.id);
         }
       };
       const onWindowMove = (event: PointerEvent) => {
@@ -437,6 +445,8 @@ export default function Keyboard3D({
       canvas.addEventListener('pointermove', onMove);
       canvas.addEventListener('pointerleave', onLeave);
       canvas.addEventListener('pointerdown', onDown);
+      canvas.addEventListener('pointerup', finishTouch);
+      canvas.addEventListener('pointercancel', finishTouch);
       if (finePointer && !reduceMotion) window.addEventListener('pointermove', onWindowMove);
 
       // Only draw while the board is on screen and the tab is visible.
@@ -469,7 +479,7 @@ export default function Keyboard3D({
         for (const k of keys) {
           const down = litKeys.has(k.id);
           k.depth += ((down ? 1 : 0) - k.depth) * ease(down ? 45 : 18);
-          k.glow += ((down ? 1 : k === hovered ? 0.18 : 0) - k.glow) * ease(down ? 40 : 8);
+          k.glow += ((down ? 1 : k === hovered ? 0.38 : 0) - k.glow) * ease(down ? 40 : 8);
           k.mesh.position.y = PLATE_Y - k.depth * PRESS_DEPTH;
           k.mesh.material.emissiveIntensity = k.glow * 0.85;
         }
@@ -521,6 +531,8 @@ export default function Keyboard3D({
         canvas.removeEventListener('pointermove', onMove);
         canvas.removeEventListener('pointerleave', onLeave);
         canvas.removeEventListener('pointerdown', onDown);
+        canvas.removeEventListener('pointerup', finishTouch);
+        canvas.removeEventListener('pointercancel', finishTouch);
         window.removeEventListener('pointermove', onWindowMove);
         dispose();
         renderer.dispose();

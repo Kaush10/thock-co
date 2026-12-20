@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useSyncExternalStore } from 'react';
-import { VolumeTogglePhone } from './VolumeTogglePhone';
+import { mediaQuery, useMediaQuery } from '../hooks/useMediaQuery';
 import { setAmbientVolume, toggleAmbient, useAmbient } from '../lib/ambient';
 import './VolumeControl.css';
 
@@ -7,24 +7,8 @@ interface VolumeControlProps {
   className?: string;
 }
 
-const COARSE = '(pointer: coarse)';
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
-
-function makeMediaQueryStore(queryString: string) {
-  return {
-    subscribe(onChange: () => void) {
-      const query = window.matchMedia(queryString);
-      query.addEventListener('change', onChange);
-      return () => query.removeEventListener('change', onChange);
-    },
-    getSnapshot() {
-      return window.matchMedia(queryString).matches;
-    },
-  };
-}
-
-const coarsePointerStore = makeMediaQueryStore(COARSE);
-const reducedMotionStore = makeMediaQueryStore(REDUCED_MOTION);
+const coarsePointer = mediaQuery('(pointer: coarse)');
+const reduceMotion = mediaQuery('(prefers-reduced-motion: reduce)');
 
 function subscribeVisibility(onChange: () => void) {
   document.addEventListener('visibilitychange', onChange);
@@ -38,12 +22,20 @@ function getDocumentHidden() {
 /** Ambient music control: a dot toggle on touch screens, the dot-matrix slider elsewhere. */
 export const VolumeControl: React.FC<VolumeControlProps> = ({ className = '' }) => {
   const { on } = useAmbient();
-  const isCoarse = useSyncExternalStore(coarsePointerStore.subscribe, coarsePointerStore.getSnapshot);
+  const isCoarse = useMediaQuery(coarsePointer);
   if (isCoarse) {
     return (
-      <div className={`volume-control ${className}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
-        <VolumeTogglePhone muted={!on} onToggle={toggleAmbient} />
-      </div>
+      <button
+        type="button"
+        aria-label={on ? 'Mute' : 'Unmute'}
+        aria-pressed={on}
+        className={`volume-toggle size-11 ${className}`}
+        onClick={toggleAmbient}
+      >
+        {Array.from({ length: 9 }, (_, i) => (
+          <span key={i} style={{ animationDelay: `${-80 * i}ms` }} />
+        ))}
+      </button>
     );
   }
   return <VolumeSlider className={className} />;
@@ -51,7 +43,7 @@ export const VolumeControl: React.FC<VolumeControlProps> = ({ className = '' }) 
 
 const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
   const ambient = useAmbient();
-  const reducedMotion = useSyncExternalStore(reducedMotionStore.subscribe, reducedMotionStore.getSnapshot);
+  const reducedMotion = useMediaQuery(reduceMotion);
   const isHidden = useSyncExternalStore(subscribeVisibility, getDocumentHidden);
   // The slider shows 0 while the music is off, and remembers the real level for later.
   const volume = ambient.on ? ambient.volume : 0;
@@ -182,11 +174,8 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
     // Clear canvas
     ctx.clearRect(0, 0, width, height);
 
-    // Get theme colors
-    const isDark = !document.documentElement.classList.contains('light');
-    const fillColor = isDark ? '#FF00AA' : '#b89c70';
-    const bgDotColor = isDark ? '#333' : '#ccc';
-
+    const fillColor = '#ff00aa';
+    const bgDotColor = '#88888e';
     const cols = 36;
     const rows = 9;
     // Pack rows much closer - dots should be as far apart vertically as horizontally
@@ -517,7 +506,7 @@ const VolumeSlider: React.FC<VolumeControlProps> = ({ className = '' }) => {
   };
 
   return (
-    <div className={`volume-control ${className}`} title="ambient music">
+    <div className={className} title="ambient music">
       <canvas
         ref={canvasRef}
         className="volume-canvas"

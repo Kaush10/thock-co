@@ -12,8 +12,6 @@ module.exports = {
         ash: "var(--ash)",
         signal: "var(--signal)",
         ember: "var(--ember)",
-        // Older pages call the accent "interactive"; it is the same pink.
-        interactive: "var(--signal)",
       },
       fontFamily: {
         display: ["Matrix Sans Print", "monospace"],

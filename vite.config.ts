@@ -1,6 +1,6 @@
 import react from "@vitejs/plugin-react";
 import tailwind from "tailwindcss";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import { allPaths, metaFor, NOT_FOUND, redirects, SITE_URL, type PageMeta } from "./src/routes";
@@ -110,6 +110,20 @@ function routeFiles(): Plugin {
 export default defineConfig({
   plugins: [react(), routeFiles()],
   base: "/",
+  define: {
+    "import.meta.env.RECORDED_BUILDS": JSON.stringify(
+      readdirSync("photos").filter((slug) => existsSync(join("photos", slug, "sound.mp3"))),
+    ),
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.endsWith("/three/build/three.core.js")) return "three-core";
+        },
+      },
+    },
+  },
   css: {
     postcss: {
       plugins: [tailwind()],

@@ -186,6 +186,7 @@
   --wall-front: #e88cc8;
   filter: drop-shadow(0 0 calc(var(--u) * 0.18) rgba(255, 0, 170, 0.75));
 }
+.keycap[data-variant='dark'][data-lit='true'] { --ink: #141414; }
 .keycap[data-lit='true']::before { background: radial-gradient(130% 110% at 50% -10%, #fff 0%, #ffe0f3 55%, #ffc2e8 100%); }
 
 .keycap:disabled { cursor: not-allowed; }

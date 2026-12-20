@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { runInNewContext } from 'node:vm';
+import * as THREE from 'three';
+import ts from 'typescript';
+
+const source = readFileSync(new URL('../src/system/Keyboard3D.tsx', import.meta.url), 'utf8');
+const { outputText } = ts.transpileModule(source, {
+  fileName: 'Keyboard3D.tsx',
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022,
+    jsx: ts.JsxEmit.ReactJSX,
+  },
+});
+
+// Run the component's effect and cleanup with a fake canvas and a fixed raycast result.
+async function mount(id, platform = 'Win32') {
+  const canvas = Object.assign(new EventTarget(), {
+    style: {},
+    setAttribute() {},
+    remove() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+  });
+  const host = { appendChild() {} };
+  const keys = id ? [{ id, mesh: {} }] : [];
+  const typed = [];
+  let picks = 0;
+  let unmount;
+  class Observer {
+    observe() {}
+    disconnect() {}
+  }
+  const modules = {
+    react: {
+      useRef: (value) => ({ current: value ?? host }),
+      useEffect: (effect) => { unmount = effect(); },
+    },
+    'react/jsx-runtime': { jsx() {} },
+    three: {
+      ...THREE,
+      WebGLRenderer: class {
+        domElement = canvas;
+        shadowMap = {};
+        setPixelRatio() {}
+        dispose() {}
+      },
+      Raycaster: class {
+        setFromCamera() {}
+        intersectObjects(meshes) {
+          picks++;
+          return meshes.map((object) => ({ object }));
+        }
+      },
+    },
+  };
+  const exports = {};
+  runInNewContext(`${outputText}\nbuildScene = stubScene;`, {
+    exports,
+    require: (name) => modules[name],
+    stubScene: () => ({ keys, dispose() {} }),
+    navigator: { platform },
+    document: Object.assign(new EventTarget(), { hidden: true, fonts: { load() {} } }),
+    window: Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }),
+    ResizeObserver: Observer,
+    IntersectionObserver: Observer,
+    performance,
+    cancelAnimationFrame() {},
+  });
+  exports.default({ lit: new Set(), live: false, onKey: (key) => typed.push(key) });
+  await setImmediate(); // Let the effect finish awaiting font loads.
+
+  function press({ handled, ...overrides } = {}) {
+    const event = Object.assign(new Event('pointerdown', { cancelable: true }), {
+      pointerType: 'mouse', button: 0, isPrimary: true, clientX: 50, clientY: 50,
+      ...overrides,
+    });
+    if (handled) event.preventDefault();
+    let prevented = 0;
+    event.preventDefault = () => {
+      prevented++;
+      Event.prototype.preventDefault.call(event);
+    };
+    canvas.dispatchEvent(event);
+    return { typed, picks, prevented };
+  }
+  return { press, unmount };
+}
+
+const ignored = { typed: [], picks: 0, prevented: 0 };
+
+for (const [pointerType, id] of [['mouse', 'enter'], ['pen', 'a'], ['touch', 'backspace']]) {
+  test(`primary ${pointerType} hit types ${id} once and prevents default`, async (t) => {
+    const { press, unmount } = await mount(id);
+    t.after(unmount);
+    assert.deepEqual(press({ pointerType }), { typed: [id], picks: 1, prevented: 1 });
+  });
+}
+
+test('a primary miss leaves the event alone', async (t) => {
+  const { press, unmount } = await mount(null);
+  t.after(unmount);
+  assert.deepEqual(press(), { ...ignored, picks: 1 });
+});
+
+for (const id of ['enter', 'backspace']) {
+  test(`ignored presses on ${id} never pick, type or prevent default`, async (t) => {
+    const { press, unmount } = await mount(id, 'MacIntel');
+    t.after(unmount);
+    for (const input of [
+      { button: 2 }, { button: 1 }, { button: 3 }, { button: 4 },
+      { pointerType: 'pen', button: 2 },
+      { pointerType: 'touch', isPrimary: false },
+      { isPrimary: false }, { handled: true }, { ctrlKey: true },
+    ]) {
+      assert.deepEqual(press(input), ignored, JSON.stringify(input));
+    }
+  });
+}
+
+test('Ctrl-click outside macOS still types', async (t) => {
+  const { press, unmount } = await mount('a');
+  t.after(unmount);
+  assert.deepEqual(press({ ctrlKey: true }), { typed: ['a'], picks: 1, prevented: 1 });
+});
+
+test('unmount removes the pointerdown listener', async () => {
+  const { press, unmount } = await mount('enter');
+  assert.deepEqual(press(), { typed: ['enter'], picks: 1, prevented: 1 });
+  unmount();
+  assert.deepEqual(press(), { typed: ['enter'], picks: 1, prevented: 0 });
+});

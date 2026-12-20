@@ -420,7 +420,9 @@ export default function Keyboard3D({
         canvas.style.cursor = '';
       };
       const onDown = (event: PointerEvent) => {
-        if (!state.current.onKey) return;
+        if (!state.current.onKey || event.defaultPrevented || event.isPrimary === false || event.button !== 0) return;
+        // On macOS, Control-click opens the context menu even with the primary button.
+        if (event.ctrlKey && event.pointerType === 'mouse' && navigator.platform.startsWith('Mac')) return;
         const hit = pick(event.clientX, event.clientY);
         if (hit) {
           event.preventDefault();

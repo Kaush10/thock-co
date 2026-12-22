@@ -425,6 +425,28 @@ describe('useWaveform computeWaveformPeaks()', () => {
 });
 
 describe('synthesized keyboards', () => {
+  it('auditions typing while leaving Space, controls and shortcuts to the browser', async () => {
+    let keydown;
+    const window = { innerHeight: 800, addEventListener: (_, handler) => { keydown = handler; } };
+    class Element {
+      constructor(tag) { this.tag = tag; }
+      closest(selector) { return selector.split(', ').includes(this.tag) ? this : null; }
+    }
+    await withGlobals({ window, Element, createContext: () => ({}), builds: [], useEffect: run => run() }, async () => {
+      const { useTestKeys } = await loadSourceModule('src/system/KeySampler.tsx', { stripImports: true });
+      const hits = [];
+      useTestKeys({ current: { getBoundingClientRect: () => ({ top: 200, bottom: 300 }) } }, id => hits.push(id));
+      const press = (key, props) => keydown({ key, preventDefault: () => assert.fail('blocked ' + key), ...props });
+      press(' ');
+      press('A');
+      press('Enter');
+      for (const tag of ['input', 'textarea', 'select', 'button']) press('s', { target: new Element(tag) });
+      press('Enter', { target: new Element('button') });
+      for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) press('s', { [modifier]: true });
+      assert.deepEqual(hits, ['a', 'enter']);
+    });
+  });
+
   it('keeps each board distinct, with a deeper spacebar and a brighter GMK impact', async () => {
     const { builds } = await loadSourceModule('src/data/builds.ts');
     const { synthesizeKey } = await loadSourceModule('src/lib/acoustics.ts');

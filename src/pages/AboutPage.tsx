@@ -32,7 +32,7 @@ export const AboutPage: React.FC = () => (
     </div>
 
     <aside className="lg:pt-3">
-      <img {...photoProps('neo-ergo/1', '(min-width: 1024px) 40vw, 100vw')} alt="Neo Ergo in pieces on my workbench" className="mb-7 aspect-[4/3] w-full rounded-stage object-cover" />
+      <img {...photoProps('neo-ergo/1', '(min-width: 1024px) 40vw, 100vw')} alt="Neo Ergo custom mechanical keyboard parts" className="mb-7 aspect-[4/3] w-full rounded-stage object-cover" />
       <Ledger
         rows={[
           ['started', 'at 17'],

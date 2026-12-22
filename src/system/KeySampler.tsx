@@ -79,13 +79,12 @@ export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string
     if (!enabled) return;
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target;
-      if (target instanceof Element && target.closest('dialog, input, textarea, select, [contenteditable], [role="slider"]')) return;
-      if ((event.key === ' ' || event.key === 'Enter') && target instanceof Element && target.closest('button, a')) return;
+      if (event.key === ' ') return;
       if (event.key.length !== 1 && !['Shift', 'Enter', 'Backspace'].includes(event.key)) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('dialog, input, textarea, select, button, a, [contenteditable], [role="slider"]')) return;
       const rect = area.current!.getBoundingClientRect();
       if (rect.bottom < 100 || rect.top > window.innerHeight - 44) return;
-      if (event.key === ' ') event.preventDefault();
       hit(event.key.toLowerCase());
     }
     window.addEventListener('keydown', onKey);

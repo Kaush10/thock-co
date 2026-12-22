@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelPendingWipeNavigation } from '../context/PageWipeContext';
 
-const panels = ['var(--ember)', '#2a2a2a', 'var(--void)'];
-
 export const PageWipe: React.FC = () => {
   const [wipeKey, setWipeKey] = useState(0);
   const [direction, setDirection] = useState<'forward' | 'backward'>('forward');
@@ -15,11 +13,10 @@ export const PageWipe: React.FC = () => {
       setDirection(dir);
       setWipeKey(k => k + 1);
       document.documentElement.classList.add('page-wiping');
-      // 900ms animation + 2 × 90ms stagger + buffer
       timerRef.current = setTimeout(() => {
         setWipeKey(0);
         document.documentElement.classList.remove('page-wiping');
-      }, 1200);
+      }, 280);
     };
     window.addEventListener('page-wipe', handler);
     return () => {
@@ -37,23 +34,5 @@ export const PageWipe: React.FC = () => {
 
   const animName = direction === 'forward' ? 'page-wipe' : 'page-wipe-reverse';
 
-  return (
-    <div key={wipeKey} style={{ position: 'fixed', inset: 0, zIndex: 9999, pointerEvents: 'none', overflow: 'hidden' }}>
-      {panels.map((color, i) => (
-        <div
-          key={i}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: color,
-            animationName: animName,
-            animationDuration: '900ms',
-            animationTimingFunction: 'cubic-bezier(0.4, 0, 0.2, 1)',
-            animationDelay: `${i * 90}ms`,
-            animationFillMode: 'both',
-          }}
-        />
-      ))}
-    </div>
-  );
+  return <div key={wipeKey} className="page-veil" style={{ animationName: animName }} />;
 };

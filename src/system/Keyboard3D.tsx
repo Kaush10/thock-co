@@ -4,7 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { LAYOUT_65 } from './Keyboard';
 
 // The home page's keyboard, rendered in three.js: a graphite case with
-// softly rounded Cherry-profile caps in the site's two-tone colourway, floating over the hole.
+// softly rounded Cherry-profile caps in the site's two-tone colourway.
 // Keys go down and glow pink as they're typed or tapped. One unit (u) is one
 // key pitch; the board is 16u by 5u.
 
@@ -15,9 +15,8 @@ const CAP: Record<Variant, { face: string; ink: string }> = {
   dark: { face: '#3a3a40', ink: '#e2e2e4' },
   signal: { face: '#ff1aa8', ink: '#3b0024' },
 };
-const SIGNAL = new THREE.Color('#ff00aa');
-// The hole below glows violet; light from it should match, not fight it.
-const HOLE = new THREE.Color('#a24bff');
+const SIGNAL = new THREE.Color('#ff359d');
+const UNDERGLOW = new THREE.Color('#a24bff');
 
 // Cherry profile: each row has its own height, and its top tilts toward you
 // on the upper rows and away on the lower ones. `slope` is rise per unit
@@ -266,7 +265,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
     });
   });
 
-  // Light: a soft key light from the upper left, a cool fill, and pink from the hole below.
+  // Soft key light from the upper left, cool fill and violet underglow.
   const key = new THREE.DirectionalLight('#ffffff', 1.6);
   key.position.set(-6, 13, 7);
   key.castShadow = true;
@@ -282,7 +281,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   const fill = new THREE.DirectionalLight('#c9d4ff', 0.35);
   fill.position.set(8, 5, 6);
   scene.add(fill);
-  const under = new THREE.PointLight(HOLE, 18, 22, 1.6);
+  const under = new THREE.PointLight(UNDERGLOW, 18, 22, 1.6);
   under.position.set(0, -2.2, 4.2);
   scene.add(under);
 
@@ -356,6 +355,7 @@ export default function Keyboard3D({
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       const canvas = renderer.domElement;
+      canvas.style.touchAction = 'pan-y pinch-zoom';
       canvas.style.display = 'block';
       canvas.style.width = '100%';
       canvas.style.height = '100%';
@@ -420,10 +420,12 @@ export default function Keyboard3D({
         canvas.style.cursor = '';
       };
       // A browser scroll cancels the touch instead of releasing it. Only commit taps.
-      let tap: { pointerId: number; key: string } | undefined;
+      let tap: { pointerId: number; key: string; x: number; y: number } | undefined;
       const finishTouch = (event: PointerEvent) => {
         if (!tap || tap.pointerId !== event.pointerId) return;
-        if (event.type === 'pointerup' && !event.defaultPrevented) state.current.onKey?.(tap.key);
+        if (event.type === 'pointerup' && !event.defaultPrevented && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 12) {
+          state.current.onKey?.(tap.key);
+        }
         tap = undefined;
       };
       const onDown = (event: PointerEvent) => {
@@ -433,7 +435,7 @@ export default function Keyboard3D({
         const hit = pick(event.clientX, event.clientY);
         if (hit) {
           event.preventDefault();
-          if (event.pointerType === 'touch') tap = { pointerId: event.pointerId, key: hit.id };
+          if (event.pointerType === 'touch') tap = { pointerId: event.pointerId, key: hit.id, x: event.clientX, y: event.clientY };
           else state.current.onKey(hit.id);
         }
       };
@@ -477,7 +479,7 @@ export default function Keyboard3D({
         board.position.y = reduceMotion ? 0 : Math.sin((now / 1000) * ((Math.PI * 2) / 6)) * 0.14;
 
         for (const k of keys) {
-          const down = litKeys.has(k.id);
+          const down = litKeys.has(k.id) || tap?.key === k.id;
           k.depth += ((down ? 1 : 0) - k.depth) * ease(down ? 45 : 18);
           k.glow += ((down ? 1 : k === hovered ? 0.38 : 0) - k.glow) * ease(down ? 40 : 8);
           k.mesh.position.y = PLATE_Y - k.depth * PRESS_DEPTH;

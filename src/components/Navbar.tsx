@@ -51,9 +51,12 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <nav className="navbar-glass sticky top-0 z-[10000] border-b border-line bg-black/75 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-[75rem] items-center gap-2 px-5 md:gap-6 md:px-8">
-        <Link to="/" onClick={(event) => go(event, '/')} className="font-display text-xl leading-none text-bone hover:opacity-80">
+    <nav className="navbar-glass sticky top-0 z-[10000] border-b border-line bg-void/90 backdrop-blur-xl">
+      <div className="frame flex h-16 items-center justify-between md:grid md:h-[76px] md:grid-cols-[1fr_auto_1fr]">
+        <Link to="/" onClick={(event) => go(event, '/')} className="brand w-fit">
+          <svg width="29" height="29" viewBox="0 0 32 32" className="text-signal" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" aria-hidden>
+            <path d="M3 11 16 4l13 7-13 7zM3 11v10l13 7 13-7V11M16 18v10" /><path d="m11 11 5-2.6 5 2.6-5 2.6z" fill="currentColor" stroke="none" />
+          </svg>
           thock&co.
         </Link>
 
@@ -64,7 +67,7 @@ export const Navbar: React.FC = () => {
                 to={item.path}
                 onClick={(event) => go(event, item.path)}
                 aria-current={isActive(item.path) ? 'page' : undefined}
-                className={`inline-flex items-center gap-2 transition-colors ${isActive(item.path) ? 'text-bone' : 'text-ash hover:text-bone'}`}
+                className={`inline-flex min-h-11 items-center gap-2 transition-colors ${isActive(item.path) ? 'text-bone' : 'text-ash hover:text-bone'}`}
               >
                 <Led on={isActive(item.path)} />
                 {item.label}
@@ -73,7 +76,7 @@ export const Navbar: React.FC = () => {
           ))}
         </ul>
 
-        <div className="-mr-3 ml-auto flex items-center gap-1 md:mx-0">
+        <div className="-mr-3 ml-auto flex items-center gap-1 md:mx-0 md:justify-self-end">
           <VolumeControl />
           <div className="md:hidden" onKeyDown={onMenuKeyDown}>
             <HamburgerToggle
@@ -105,10 +108,10 @@ export const Navbar: React.FC = () => {
             ))}
           </ul>
           <div className="t-small mx-auto flex max-w-[75rem] gap-6 px-5 pb-6 text-ash">
-            <a href={instagramUrl} target="_blank" rel="noreferrer" className="hover:text-bone">
+            <a href={instagramUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center hover:text-bone">
               @{siteConfig.contact.instagram}
             </a>
-            <a href={emailUrl} className="hover:text-bone">
+            <a href={emailUrl} className="inline-flex min-h-11 items-center hover:text-bone">
               email
             </a>
           </div>

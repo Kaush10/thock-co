@@ -423,3 +423,55 @@ describe('useWaveform computeWaveformPeaks()', () => {
     assert.ok(Math.abs(peaks[3] - Math.sqrt(0.5)) < 1e-6);
   });
 });
+
+describe('synthesized keyboards', () => {
+  it('auditions typing while leaving Space, controls and shortcuts to the browser', async () => {
+    let keydown;
+    const window = { innerHeight: 800, addEventListener: (_, handler) => { keydown = handler; } };
+    class Element {
+      constructor(tag) { this.tag = tag; }
+      closest(selector) { return selector.split(', ').includes(this.tag) ? this : null; }
+    }
+    await withGlobals({ window, Element, createContext: () => ({}), builds: [], useEffect: run => run() }, async () => {
+      const { useTestKeys } = await loadSourceModule('src/system/KeySampler.tsx', { stripImports: true });
+      const hits = [];
+      useTestKeys({ current: { getBoundingClientRect: () => ({ top: 200, bottom: 300 }) } }, id => hits.push(id));
+      const press = (key, props) => keydown({ key, preventDefault: () => assert.fail('blocked ' + key), ...props });
+      press(' ');
+      press('A');
+      press('Enter');
+      for (const tag of ['input', 'textarea', 'select', 'button']) press('s', { target: new Element(tag) });
+      press('Enter', { target: new Element('button') });
+      for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) press('s', { [modifier]: true });
+      assert.deepEqual(hits, ['a', 'enter']);
+    });
+  });
+
+  it('keeps each board distinct, with a deeper spacebar and a brighter GMK impact', async () => {
+    const { builds } = await loadSourceModule('src/data/builds.ts');
+    const { synthesizeKey } = await loadSourceModule('src/lib/acoustics.ts');
+    // First-difference energy relative to total energy highlights high frequencies.
+    function brightness(samples) {
+      let energy = 0;
+      let difference = 0;
+      for (let i = 1; i < samples.length; i++) {
+        energy += samples[i] ** 2;
+        difference += (samples[i] - samples[i - 1]) ** 2;
+      }
+      return difference / energy;
+    }
+
+    const tones = new Map();
+    for (const { slug, sound } of builds) {
+      const key = (id) => synthesizeKey(sound, id);
+      tones.set(slug, brightness(key('a')));
+      assert.ok(brightness(key(' ')) < brightness(key('a')), slug);
+      assert.notDeepEqual(key('shift'), key('enter'));
+      for (const id of ['a', ' ', 'shift', 'enter']) {
+        assert.ok(key(id).every((sample) => Math.abs(sample) < 1), slug + ' clips on ' + id);
+      }
+    }
+    assert.equal(new Set(tones.values()).size, builds.length);
+    assert.ok(tones.get('azoth-gmk') > tones.get('bauer-lite'));
+  });
+});

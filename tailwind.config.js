@@ -14,11 +14,11 @@ module.exports = {
         ember: "var(--ember)",
       },
       fontFamily: {
-        display: ["Matrix Sans Print", "monospace"],
-        body: ["Varela Round", "system-ui", "sans-serif"],
+        display: ["Inter", "monospace"],
+        body: ["Inter", "system-ui", "sans-serif"],
       },
       borderRadius: {
-        stage: "1.75rem",
+        stage: "1.1rem",
         panel: "1.25rem",
         cap: "0.75rem",
       },

@@ -13,17 +13,17 @@
 
 :root {
   /* surfaces, darkest first */
-  --void: #000000;      /* the page */
-  --panel: #070708;     /* LED display housings, sound test, composer */
+  --void: #070708;      /* the page */
+  --panel: #121214;     /* LED display housings, sound test, composer */
   --surface: #1c1c1e;   /* photo stages, keycap wells */
-  --line: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.11);
 
   /* ink */
   --bone: #ededed;      /* primary text */
   --ash: #aaaab0;       /* secondary text, labels */
 
-  /* signal: only for things that are live (playing, lit, open, pressed) */
-  --signal: #ff00aa;
+  /* Signature accent and live feedback. */
+  --signal: #ff359d;
   --ember: #8f0d63;     /* signal at rest, e.g. the page wipe */
 
   /* the dot grid every lit element shares */
@@ -37,47 +37,26 @@
   --release: 140ms;     /* and coming back */
 }
 
-/* ---- type ------------------------------------------------------------
- * One scale, 16px base, ratio 1.333 (perfect fourth): 13 · 14 · 16 · 18 ·
- * 21 · 28 · 37 · 50 · 67. Sizes step down a notch on phones. Three faces:
- * Matrix Sans Print for titles only, Varela Round for everything people
- * read, Inter for keycap legends. No mono.
- */
-.t-display,
-.t-title,
-.t-heading,
-.t-subheading {
-  font-family: 'Matrix Sans Print', monospace;
-  font-weight: 400;
-  color: var(--bone);
-  letter-spacing: 0;
-  text-transform: none;
-}
-.t-display { font-size: 4.1875rem; line-height: 0.95; }      /* 67: the home logotype */
-.t-title { font-size: 3.125rem; line-height: 1; }            /* 50: page titles */
-.t-heading { font-size: 2.3125rem; line-height: 1.05; }      /* 37: section titles */
-.t-subheading { font-size: 1.3125rem; line-height: 1.15; }   /* 21: card names */
 
-.t-lead,
-.t-body,
-.t-small,
-.t-caption {
-  font-family: 'Varela Round', system-ui, sans-serif;
-  letter-spacing: 0;
+.t-display, .t-title, .t-heading, .t-subheading, .brand {
+  color: #fafafa;
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -.056em;
 }
-.t-lead { font-size: 1.125rem; line-height: 1.65; color: rgb(237 237 237 / 0.88); }
-.t-body { font-size: 1rem; line-height: 1.65; }
-.t-small { font-size: 0.875rem; line-height: 1.5; }
-.t-caption { font-size: 0.8125rem; line-height: 1.4; color: var(--ash); }
-
+.t-display { font-size: clamp(4rem, 8.1vw, 8.75rem); letter-spacing: -.083em; margin: 1.4rem 0; }
+.t-title { font-size: clamp(2.65rem, 5vw, 4.75rem); }
+.t-heading { font-size: clamp(2rem, 3.3vw, 3.25rem); line-height: 1.1; }
+.t-subheading { font-size: 1.35rem; letter-spacing: -.035em; }
+.t-lead { font-size: 1.125rem; line-height: 1.65; color: #bebec3; text-wrap: pretty; }
+.t-body { font-size: 1rem; line-height: 1.55; }
+.t-small { font-size: .875rem; line-height: 1.55; }
+.t-caption { font-size: .8125rem; line-height: 1.5; color: var(--ash); }
 @media (max-width: 767px) {
-  .t-display { font-size: 3.125rem; }
-  .t-title { font-size: 2.3125rem; }
-  .t-heading { font-size: 1.75rem; }
+  .t-display { font-size: min(18.7vw, 6rem); margin: 1rem 0; }
   .t-subheading { font-size: 1.125rem; }
-  .t-lead { font-size: 1rem; line-height: 1.6; }
+  .t-lead { font-size: 1rem; }
 }
-
 /* ---- keycap: the only button style ----------------------------------
  * Modelled on a Cherry-profile PBT cap seen from slightly in front: four
  * walls (the front one tallest) drawn as borders so the corners mitre, and
@@ -300,31 +279,9 @@
   transform: translateY(-0.2em);
 }
 
-/* LEDs switch rather than fade. */
-@keyframes led-blink { 50% { opacity: 0; } }
-.led-blink { animation: led-blink 1.1s steps(1, end) infinite; }
-@keyframes led-chase { 0%, 60%, 100% { opacity: 0.25; } 20% { opacity: 1; } }
-.led-chase { animation: led-chase 1.4s steps(1, end) infinite; }
-
 @media (prefers-reduced-motion: reduce) {
-  .led-blink, .led-chase { animation: none; }
   .keycap, .board-plate { transition: none; }
   .board[data-angled='true'] { animation: none; }
-}
-
-/* ---- scrim: fades the backdrop grid out behind a block of text ------- */
-
-.scrim { position: relative; isolation: isolate; }
-.scrim::before {
-  content: '';
-  position: absolute;
-  inset: -1.25rem;
-  z-index: -1;
-  border-radius: 2.5rem;
-  background: #000;
-  filter: blur(28px);
-  opacity: 0.9;
-  pointer-events: none;
 }
 
 /* ---- led screen: the housing around an LED display you can type into - */

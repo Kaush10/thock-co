@@ -107,7 +107,9 @@ test('touch types once on release and scrolling cancels a press', async (t) => {
   press({ ...touch, type: 'pointercancel' });
   assert.deepEqual(press({ ...touch, type: 'pointerup' }).typed, []);
   press(touch);
-  assert.deepEqual(press({ ...touch, type: 'pointerup' }).typed, ['backspace']);
+  assert.deepEqual(press({ ...touch, type: 'pointerup', clientX: 85 }).typed, []);
+  press(touch);
+  assert.deepEqual(press({ ...touch, type: 'pointerup', clientX: 52 }).typed, ['backspace']);
 });
 
 test('a primary miss leaves the event alone', async (t) => {

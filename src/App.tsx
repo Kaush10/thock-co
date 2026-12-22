@@ -1,8 +1,9 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import ScrollToTop from './components/ScrollToTop';
 import { Footer } from './components/Footer';
+import { BoardProvider } from './system/KeySampler';
 import { HomePage } from './pages/HomePage';
 import { PageWipe } from './components/PageWipe';
 import { RouteMeta } from './components/RouteMeta';
@@ -26,27 +27,29 @@ export default function App() {
       <RouteMeta />
       <ScrollToTop />
       <a href="#main" className="skip-link">skip to content</a>
-      <div className="min-h-screen flex flex-col">
-        <Navbar />
-        <main id="main" className="flex-1">
-          <Suspense fallback={<div className="min-h-screen" />}>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/builds" element={<BuildsPage />} />
-              <Route path="/builds/:slug" element={<BuildPage />} />
-              <Route path="/commissions" element={<CommissionsPage />} />
-              {/* Old addresses from when the site was a build service */}
-              <Route path="/keyboards" element={<Navigate to="/builds" replace />} />
-              <Route path="/keyboards/:slug" element={<OldBuildRedirect />} />
-              <Route path="/build-service" element={<Navigate to="/commissions" replace />} />
-              <Route path="/about" element={<AboutPage />} />
-              {SystemPage && <Route path="/system" element={<SystemPage />} />}
-              <Route path="*" element={<NotFoundPage />} />
-            </Routes>
-          </Suspense>
-        </main>
-        <ConditionalFooter />
-      </div>
+      <BoardProvider>
+        <div className="min-h-screen flex flex-col">
+          <Navbar />
+          <main id="main" className="flex-1">
+            <Suspense fallback={<div className="min-h-screen" />}>
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/builds" element={<BuildsPage />} />
+                <Route path="/builds/:slug" element={<BuildPage />} />
+                <Route path="/commissions" element={<CommissionsPage />} />
+                {/* Old addresses from when the site was a build service */}
+                <Route path="/keyboards" element={<Navigate to="/builds" replace />} />
+                <Route path="/keyboards/:slug" element={<OldBuildRedirect />} />
+                <Route path="/build-service" element={<Navigate to="/commissions" replace />} />
+                <Route path="/about" element={<AboutPage />} />
+                {SystemPage && <Route path="/system" element={<SystemPage />} />}
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </Suspense>
+          </main>
+          <Footer />
+        </div>
+      </BoardProvider>
     </Router>
   );
 }
@@ -54,10 +57,4 @@ export default function App() {
 function OldBuildRedirect() {
   const { slug } = useParams();
   return <Navigate to={`/builds/${slug}`} replace />;
-}
-
-function ConditionalFooter() {
-  const location = useLocation();
-  if (location.pathname === '/') return null;
-  return <Footer />;
 }

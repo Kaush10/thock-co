@@ -108,6 +108,14 @@ async function createSamplePng(filePath, color = { r: 24, g: 120, b: 200 }) {
     .toFile(filePath);
 }
 
+const solidImage = (width, height) =>
+  sharp({ create: { width, height, channels: 3, background: { r: 24, g: 120, b: 200 } } });
+
+async function imageSize(filePath) {
+  const { width, height } = await sharp(await readFile(filePath)).metadata();
+  return { width, height };
+}
+
 async function withTempDirs(fn) {
   const base = await mkdtemp(join(tmpdir(), 'thock-photos-test-'));
   const sourceDir = join(base, 'photos');
@@ -153,7 +161,7 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
         const bytes = await readFile(join(buildOutDir, `cover-${width}.webp`));
         const meta = await sharp(bytes).metadata();
         assert.equal(meta.format, 'webp');
-        assert.ok((meta.width ?? 0) <= width);
+        assert.equal(meta.width, width);
       }
       assert.equal(await readFile(join(buildOutDir, 'sound.mp3'), 'utf8'), 'ID3-mock-audio-data');
 
@@ -229,6 +237,89 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
         () => buildPhotos({ sourceDir, outputDir, widths: [16] }),
         /Duplicate image stem "cover"/,
       );
+    });
+  });
+
+  it('resizes portrait originals to the full target width instead of fitting them in a square', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'portrait-board');
+      const buildOutDir = join(outputDir, 'portrait-board');
+      await mkdir(buildDir, { recursive: true });
+      await solidImage(1800, 2400).png().toFile(join(buildDir, 'cover.png'));
+
+      await buildPhotos({ sourceDir, outputDir });
+
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-640.webp')), { width: 640, height: 853 });
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-1600.webp')), { width: 1600, height: 2133 });
+    });
+  });
+
+  it('regenerates short portrait targets from the old square fit even when their mtime is newer than source', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'portrait-board');
+      const buildOutDir = join(outputDir, 'portrait-board');
+      await mkdir(buildDir, { recursive: true });
+      await mkdir(buildOutDir, { recursive: true });
+      await solidImage(1800, 2400).png().toFile(join(buildDir, 'cover.png'));
+
+      const future = new Date(Date.now() + 60_000);
+      const shortTargets = [
+        ['cover-640.webp', 480, 640],
+        ['cover-1600.webp', 1200, 1600],
+      ];
+      for (const [file, width, height] of shortTargets) {
+        const target = join(buildOutDir, file);
+        await solidImage(width, height).webp().toFile(target);
+        await utimes(target, future, future);
+      }
+
+      const first = await buildPhotos({ sourceDir, outputDir });
+      assert.deepEqual(first, { written: 2, skipped: 0 });
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-640.webp')), { width: 640, height: 853 });
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-1600.webp')), { width: 1600, height: 2133 });
+
+      const second = await buildPhotos({ sourceDir, outputDir });
+      assert.deepEqual(second, { written: 0, skipped: 2 });
+    });
+  });
+
+  it('measures a camera-rotated original by its displayed width and never upscales it', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'rotated-board');
+      const buildOutDir = join(outputDir, 'rotated-board');
+      await mkdir(buildDir, { recursive: true });
+      // EXIF orientation 6 stores 32x24 pixels and displays them rotated, as a 24x32 portrait.
+      await solidImage(32, 24)
+        .withMetadata({ orientation: 6 })
+        .jpeg()
+        .toFile(join(buildDir, 'cover.jpg'));
+
+      const first = await buildPhotos({ sourceDir, outputDir, widths: [16, 32] });
+      assert.deepEqual(first, { written: 2, skipped: 0 });
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-16.webp')), { width: 16, height: 21 });
+      assert.deepEqual(await imageSize(join(buildOutDir, 'cover-32.webp')), { width: 24, height: 32 });
+
+      const second = await buildPhotos({ sourceDir, outputDir, widths: [16, 32] });
+      assert.deepEqual(second, { written: 0, skipped: 2 });
+    });
+  });
+
+  it('regenerates unreadable image targets even when their mtime is newer than source', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'garbled-board');
+      const buildOutDir = join(outputDir, 'garbled-board');
+      await mkdir(buildDir, { recursive: true });
+      await mkdir(buildOutDir, { recursive: true });
+      await createSamplePng(join(buildDir, 'cover.png'));
+
+      const target = join(buildOutDir, 'cover-16.webp');
+      await writeFile(target, Buffer.from('not-a-real-webp'));
+      const future = new Date(Date.now() + 60_000);
+      await utimes(target, future, future);
+
+      const result = await buildPhotos({ sourceDir, outputDir, widths: [16] });
+      assert.deepEqual(result, { written: 1, skipped: 0 });
+      assert.deepEqual(await imageSize(target), { width: 16, height: 12 });
     });
   });
 });

@@ -7,7 +7,7 @@
 // A sound test goes in as photos/<build-slug>/sound.mp3 and is copied as-is.
 
 import { randomBytes } from 'node:crypto';
-import { copyFile, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -24,6 +24,17 @@ async function newer(source, target) {
     return srcStat.mtimeMs > dstStat.mtimeMs;
   } catch {
     return true;
+  }
+}
+
+// sharp keeps a .webp it opened by path open, and Windows refuses to replace
+// an open file. A stale copy is replaced right after this read, so sharp gets
+// the bytes instead of the path.
+async function widthOf(file) {
+  try {
+    return (await sharp(await readFile(file)).metadata()).width;
+  } catch {
+    return undefined;
   }
 }
 
@@ -92,16 +103,18 @@ export async function buildPhotos({
 
     for (const { file, name } of imageFiles) {
       const source = join(dir, file);
+      const sourceWidth = (await sharp(source).metadata()).autoOrient.width;
       for (const width of widths) {
         const target = join(buildOutDir, `${name}-${width}.webp`);
-        if (!(await newer(source, target))) {
+        const targetWidth = Math.min(width, sourceWidth);
+        if (!(await newer(source, target)) && (await widthOf(target)) === targetWidth) {
           skipped++;
           continue;
         }
         await writeAtomically(target, (tempPath) =>
           sharp(source)
             .rotate() // respect the camera's orientation flag
-            .resize({ width, height: width, fit: 'inside', withoutEnlargement: true })
+            .resize({ width: targetWidth })
             .webp({ quality: width > 1000 ? 80 : 74 })
             .toFile(tempPath),
         );

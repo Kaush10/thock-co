@@ -2,12 +2,45 @@ import type { SoundProfile } from '../data/builds';
 
 export const SAMPLE_RATE = 24000;
 
+/** How one kind of key sounds beside a letter on the same board. */
+interface Voice {
+  /** A wider cap over more of the case rings lower. */
+  pitch: number;
+  level: number;
+  /** How long it rings. */
+  ring: number;
+  /** A long key's stabilizer, tapping its housing just after the key lands. A longer wire taps lower. */
+  wire?: { level: number; pitch: number };
+}
+
+// Pitches sit 7% apart. Closer than that, the sound of the key coming back up can hide the gap.
+const LETTER: Voice = { pitch: 1, level: 0.2, ring: 1 };
+const MODIFIER: Voice = { pitch: 0.89, level: 0.2, ring: 0.94 };
+const LONG_KEYS: Record<string, Voice> = {
+  backspace: { pitch: 0.955, level: 0.2, ring: 0.88, wire: { level: 0.07, pitch: 2.1 } },
+  shift: { pitch: 0.83, level: 0.2, ring: 1.05, wire: { level: 0.06, pitch: 1.86 } },
+  enter: { pitch: 0.77, level: 0.21, ring: 1.12, wire: { level: 0.07, pitch: 1.7 } },
+  ' ': { pitch: 0.71, level: 0.25, ring: 1.28, wire: { level: 0.105, pitch: 1.5 } },
+};
+
+// Sculpted caps are taller away from the home row, and a taller cap rings lower.
+const ROWS: [keys: string, pitch: number][] = [
+  ['1!2@3#4$5%6^7&8*9(0)-_=+', 0.94],
+  ['qwertyuiop[{]}\\|', 0.97],
+  ['zxcvbnm,<.>/?', 0.985],
+];
+
+function pitchOf(key: string, voice: Voice) {
+  if (voice !== LETTER) return voice.pitch;
+  const row = ROWS.find(([keys]) => keys.includes(key))?.[1] ?? 1;
+  return row * (0.97 + (key.charCodeAt(0) % 9) * 0.008);
+}
+
 /** Mono impulse for both the live waveform and Web Audio. Times are in ms. */
 export function synthesizeKey(profile: SoundProfile, key: string) {
   const { bodyHz, plateHz, decayMs, brightness, tactile } = profile;
-  const space = key === ' ';
-  const stabilized = space || key === 'enter' || key === 'backspace' || key === 'shift';
-  const pitch = space ? 0.72 : key === 'enter' ? 0.84 : key.length > 1 ? 0.92 : 0.97 + (key.charCodeAt(0) % 9) * 0.008;
+  const voice = LONG_KEYS[key] ?? (key.length > 1 ? MODIFIER : LETTER);
+  const pitch = pitchOf(key, voice);
   const impact = tactile ? 9 : 3;
   const samples = new Float32Array(SAMPLE_RATE * 0.12);
 
@@ -32,8 +65,8 @@ export function synthesizeKey(profile: SoundProfile, key: string) {
 
   // Stem travel (a separate bump on tactiles), bottom-out, stabilizer and return.
   strike(0, tactile ? 0.12 : 0.045, 1.48, 2.4);
-  strike(impact, space ? 0.25 : 0.2, 1, space ? decayMs * 1.28 : decayMs);
-  if (stabilized) strike(impact + 2, space ? 0.105 : 0.06, 1.86, 4);
+  strike(impact, voice.level, 1, decayMs * voice.ring);
+  if (voice.wire) strike(impact + 2, voice.wire.level, voice.wire.pitch, 4);
   strike(impact + 56, 0.065, 1.34, decayMs * 0.48);
   return samples;
 }

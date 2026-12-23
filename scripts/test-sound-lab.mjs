@@ -230,17 +230,46 @@ test('the readings follow the key and the board', () => {
   assert.ok(!readings().startsWith(letter));
 });
 
-test('the sampler never takes Space or a key typed into a control', () => {
+test('muted, Space scrolls the page; in a control, keys belong to the control', () => {
+  sound = { on: false };
+  assert.equal(mount(sampler()).key(' '), false);
   for (const on of [true, false]) {
     sound = { on };
+    keydown.clear();
     const view = mount(sampler());
-    assert.equal(view.key(' '), false);
-    for (const tag of ['input', 'textarea', 'select']) {
+    for (const tag of ['input', 'textarea', 'select', 'button', 'a']) {
       assert.equal(view.key(' ', { target: new Element(tag) }), false);
       assert.equal(view.key('k', { target: new Element(tag) }), false);
     }
     assert.deepEqual(played, []);
   }
+});
+
+test('with sound on, Space plays the spacebar once per press, and Shift+Space still scrolls', () => {
+  const view = mount(sampler());
+  assert.equal(view.key(' ', { shiftKey: true }), false);
+  assert.deepEqual(heard(), []);
+  assert.equal(view.key(' '), true);
+  assert.equal(view.key(' ', { repeat: true }), true);
+  assert.deepEqual(heard(), ['Bauer Lite:  ']);
+});
+
+test('a key sounds as the mouse presses it, on a tap, or from the keyboard, and only once', () => {
+  const view = mount(sampler());
+  view.act('space', 'onPointerDown', { pointerType: 'mouse', button: 0 });
+  assert.deepEqual(heard(), ['Bauer Lite:  ']);
+  view.act('space', 'onClick');
+  assert.deepEqual(heard(), []);
+  view.act('enter', 'onPointerDown', { pointerType: 'touch', button: 0 });
+  assert.deepEqual(heard(), []);
+  view.act('enter', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite: enter']);
+  view.act('enter', 'onPointerDown', { pointerType: 'mouse', button: 2 });
+  assert.deepEqual(heard(), []);
+  // Pressed with the mouse and dragged off, then pressed from the keyboard.
+  view.act('space', 'onPointerDown', { pointerType: 'mouse', button: 0 });
+  view.act('space', 'onClick', { detail: 0 });
+  assert.deepEqual(heard(), ['Bauer Lite:  ', 'Bauer Lite:  ']);
 });
 
 test('a recording takes Space only while sound is on and nobody is typing', () => {
@@ -309,4 +338,20 @@ test('the spec sheet lists the parts it is given and invents none', () => {
   assert.deepEqual(rows({ ...bauer, parts: [] }), voice);
   const parts = [['mount', 'gasket'], ['plate', 'polycarbonate']];
   assert.deepEqual(rows({ ...bauer, parts }), [...parts, ...voice]);
+});
+
+test('every kind of key has its own pitch on every board, and the spacebar is the deepest', () => {
+  const kinds = ['a', 'backspace', 'tab', 'shift', 'enter', ' '];
+  for (const { title, sound: voice } of builds) {
+    const pitches = kinds.map((key) => readKey(synthesizeKey(voice, key)).pitchHz);
+    for (let i = 1; i < kinds.length; i++) {
+      assert.ok(pitches[i] < pitches[i - 1] * 0.97, `${title}: ${kinds[i]} ${pitches[i]} under ${kinds[i - 1]} ${pitches[i - 1]}`);
+    }
+  }
+});
+
+test('the taller caps toward the back ring lower than the home row', () => {
+  const pitch = (keys) => [...keys].reduce((sum, key) => sum + readKey(synthesizeKey(bauer.sound, key)).pitchHz, 0) / keys.length;
+  const [numbers, top, home] = [pitch('1234567890'), pitch('qwertyuiop'), pitch('asdfghjkl')];
+  assert.ok(numbers < top && top < home, [numbers, top, home].join());
 });

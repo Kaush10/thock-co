@@ -73,7 +73,7 @@ function keyIdForChar(char: string) {
  * light up. Enter opens it as an email.
  */
 export function MessageComposer() {
-  const { controls, strike } = useKeySound();
+  const { controls, strike, on } = useKeySound();
   const [mode, setMode] = useState('sound test');
   const testing = mode === 'sound test';
   const physicalKey = useRef(false);
@@ -138,7 +138,7 @@ export function MessageComposer() {
     window.location.href = emailDraftUrl('hi from thockco.com', text.trim());
   };
 
-  useTestKeys(sectionRef, flash, testing);
+  useTestKeys(sectionRef, flash, testing, on);
 
   // Start typing anywhere while this section is on screen and the text goes here.
   // Also start loading the 3D board a screen ahead.

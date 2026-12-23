@@ -339,6 +339,13 @@ describe('Keyboard.tsx decorative ARIA & interactivity', () => {
     assert.equal((interactiveHtml.match(/\btabindex="0"/g) ?? []).length, totalKeys);
     assert.match(interactiveHtml, /aria-label="space"/);
   });
+
+  it('presses a lit key down as well as lighting it', async () => {
+    const { Keyboard } = await loadKeyboard();
+    const html = renderToStaticMarkup(React.createElement(Keyboard, { lit: new Set([' ']) }));
+    assert.equal((html.match(/data-lit="true"/g) ?? []).length, 1);
+    assert.match(html, /data-down="true" data-lit="true"/);
+  });
 });
 
 describe('MessageComposer.tsx input, narrow store, ErrorBoundary, and cleanup hardening', () => {

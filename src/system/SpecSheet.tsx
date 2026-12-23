@@ -8,8 +8,8 @@ import { Panel } from './Panel';
 import { hz, ms } from './SoundReading';
 import { computeWaveformPeaks } from './useWaveform';
 
-// One of each kind of key: a letter, a modifier, and the two long stabilized ones.
-const KEYS = [['a', 'a'], ['shift', 'shift'], ['enter', 'enter'], [' ', 'space']];
+// A letter, then the long stabilized keys from shortest to longest.
+const KEYS = [['a', 'a'], ['backspace', 'backspace'], ['shift', 'shift'], ['enter', 'enter'], [' ', 'space']];
 
 /** A board's parts and how each kind of key sounds on it, measured from the synthesized sound. */
 export function SpecSheet({ build }: { build: Build }) {

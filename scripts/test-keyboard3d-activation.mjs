@@ -112,6 +112,13 @@ test('touch types once on release and scrolling cancels a press', async (t) => {
   assert.deepEqual(press({ ...touch, type: 'pointerup', clientX: 52 }).typed, ['backspace']);
 });
 
+test('letting go of a mouse press does not type the key again', async (t) => {
+  const { press, unmount } = await mount('a');
+  t.after(unmount);
+  press({ pointerId: 1 });
+  assert.deepEqual(press({ pointerId: 1, type: 'pointerup' }).typed, ['a']);
+});
+
 test('a primary miss leaves the event alone', async (t) => {
   const { press, unmount } = await mount(null);
   t.after(unmount);

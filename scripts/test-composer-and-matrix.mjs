@@ -158,10 +158,13 @@ async function loadMessageComposer() {
 async function loadRequestBuilder() {
   const systemStub = toDataUrl(
     `export const Keycap = () => null;
-     export const LedText = () => null;`,
+     export const LedText = () => null;
+     export const Ledger = () => null;`,
     'system.stub.ts',
   );
+  const soundPickerStub = toDataUrl(`export const SOUNDS = []; export const SoundPicker = () => null;`, 'soundPicker.stub.ts');
   return loadTsModule('src/components/RequestBuilder.tsx', {
+    './SoundPicker': soundPickerStub,
     '../hooks/useMediaQuery': mediaUrl,
     '../config/siteConfig': configUrl,
     '../system': systemStub,

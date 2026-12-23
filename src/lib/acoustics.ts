@@ -71,6 +71,22 @@ export function synthesizeKey(profile: SoundProfile, key: string) {
   return samples;
 }
 
+// "Thock", a space, a slip and Enter: every kind of key, at an uneven typing pace.
+const RUN: [key: string, at: number][] = [
+  ['shift', 0], ['t', 80], ['h', 200], ['o', 310], ['c', 440], ['k', 545], [' ', 700], ['backspace', 880], ['enter', 1060],
+];
+export const RUN_MS = 1180;
+
+/** A short run of typing, for hearing a board rather than a single key. */
+export function synthesizeRun(profile: SoundProfile) {
+  const samples = new Float32Array(SAMPLE_RATE * RUN_MS / 1000);
+  for (const [key, at] of RUN) {
+    const offset = at * SAMPLE_RATE / 1000;
+    synthesizeKey(profile, key).forEach((sample, i) => { samples[offset + i] += sample; });
+  }
+  return samples;
+}
+
 export interface KeyReading {
   /** From the start of the press to its loudest moment. */
   peakMs: number;

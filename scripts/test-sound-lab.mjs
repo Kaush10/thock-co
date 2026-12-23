@@ -53,7 +53,11 @@ const react = {
   useDeferredValue: (value) => value,
   memo: (component) => component,
   forwardRef: (render) => (props) => render(props, null),
+  lazy: () => () => null,
+  Suspense: 'div',
 };
+let search = '';
+const router = { useLocation: () => ({ search }) };
 
 let sound;
 const played = [];
@@ -75,7 +79,7 @@ function load(file) {
     });
     const exports = {};
     modules.set(path, exports);
-    const packages = { react, 'react/jsx-runtime': jsx, 'lucide-react': new Proxy({}, { get: () => 'svg' }) };
+    const packages = { react, 'react-router-dom': router, 'react/jsx-runtime': jsx, 'lucide-react': new Proxy({}, { get: () => 'svg' }) };
     new Function('require', 'exports', outputText)((name) => packages[name] ?? load(resolve(dirname(path), name)), exports);
   }
   return modules.get(path);
@@ -88,6 +92,7 @@ const { SoundTest } = load(join(SRC, 'system/SoundTest'));
 const { SpecSheet } = load(join(SRC, 'system/SpecSheet'));
 const { SoundMatrix } = load(join(SRC, 'system/SoundMatrix'));
 const { RequestBuilder } = load(join(SRC, 'components/RequestBuilder'));
+const { CommissionsPage } = load(join(SRC, 'pages/CommissionsPage'));
 const [bauer, azoth, dev] = builds;
 
 let keydown;
@@ -472,4 +477,14 @@ test('a blocked copy says so', async () => {
     view.refresh();
     assert.ok(view.all('p').some((line) => line.startsWith("couldn't copy")));
   }
+});
+
+test('the commissions page starts with the sound in its address, and ignores any other', () => {
+  const picked = (query) => {
+    search = query;
+    const view = mount(jsx.jsx(CommissionsPage, {}));
+    return view.all('dd').find((value) => value.includes('like your')) ?? view.nodes('button').filter((node) => node.props['aria-pressed']).length;
+  };
+  for (const [name, build] of REFERENCES) assert.equal(picked(`?sound=${name}`), `${name}, like your ${build.title}`);
+  for (const query of ['', '?sound=', '?sound=creamy', '?sound=Thocky', '?sound=not%20sure', '?sound=constructor', '?size=65%25']) assert.equal(picked(query), 0, query);
 });

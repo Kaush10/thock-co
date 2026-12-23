@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { builds } from '../data/builds';
+import { SOUNDS as NAMED } from '../data/sounds';
 import { RUN_MS, SAMPLE_RATE, synthesizeRun } from '../lib/acoustics';
 import { playKey, setAmbientOn, useAmbient } from '../lib/ambient';
 import { DotWave, Keycap } from '../system';
@@ -8,16 +8,10 @@ import { computeWaveformPeaks } from '../system/useWaveform';
 const COLUMNS = 48;
 const LED_STEP_MS = 70;
 
-/** The sounds a request can ask for, each with the board of mine that has it. */
-export const SOUNDS = [
-  { name: 'thocky', character: 'deep', slug: 'bauer-lite' },
-  { name: 'marbly', character: 'balanced', slug: 'neo-ergo' },
-  { name: 'clacky', character: 'crisp', slug: 'azoth-gmk' },
-  { name: 'quiet', character: 'muted', slug: 'azoth-dev' },
-].map(({ slug, ...sound }) => {
-  const board = builds.find((build) => build.slug === slug)!;
-  const samples = synthesizeRun(board.sound);
-  return { ...sound, board, samples, wave: computeWaveformPeaks(samples, COLUMNS) };
+/** Each sound, typed on the board that has it. */
+export const SOUNDS = NAMED.map((sound) => {
+  const samples = synthesizeRun(sound.board.sound);
+  return { ...sound, samples, wave: computeWaveformPeaks(samples, COLUMNS) };
 });
 
 type Sound = (typeof SOUNDS)[number];

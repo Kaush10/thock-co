@@ -64,9 +64,10 @@ export function openDmWithClipboard(
   );
 }
 
-export function RequestBuilder() {
+/** `sound` starts the request with one of the sounds already chosen. */
+export function RequestBuilder({ sound }: { sound?: string }) {
   const narrow = useMediaQuery(narrowScreen);
-  const [choices, setChoices] = useState<Choices>({});
+  const [choices, setChoices] = useState<Choices>({ sound });
   const [notes, setNotes] = useState('');
   const [copied, setCopied] = useState<false | 'done' | 'blocked'>(false);
 

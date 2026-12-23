@@ -1,7 +1,9 @@
 import { lazy, Suspense } from 'react';
+import { useLocation } from 'react-router-dom';
 import { mediaQuery, useMediaQuery } from '../hooks/useMediaQuery';
 import { RequestBuilder } from '../components/RequestBuilder';
 import { siteConfig } from '../config/siteConfig';
+import { SOUNDS } from '../data/sounds';
 import { LedText } from '../system';
 
 const desktop = mediaQuery('(min-width: 1024px)');
@@ -77,6 +79,9 @@ function Steps() {
 
 export const CommissionsPage: React.FC = () => {
   const showGlobe = useMediaQuery(desktop);
+  // The builds page links here with a sound. Anything else in the address is ignored.
+  const query = new URLSearchParams(useLocation().search);
+  const asked = SOUNDS.find((sound) => sound.name === query.get('sound'))?.name;
 
   return (
     <div className="frame pb-24 pt-8 md:pt-16">
@@ -113,7 +118,7 @@ export const CommissionsPage: React.FC = () => {
 
         <section id="request" aria-labelledby="request-title" className="order-first">
           <h2 id="request-title" className="t-heading mb-5">start a request</h2>
-          <RequestBuilder />
+          <RequestBuilder sound={asked} />
         </section>
       </div>
 

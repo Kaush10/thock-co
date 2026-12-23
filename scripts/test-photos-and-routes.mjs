@@ -11,7 +11,7 @@ import {
 } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, parse, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -360,6 +360,16 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
       assert.deepEqual(result, { written: 1, skipped: 0 });
       assert.deepEqual(await imageSize(target), { width: 16, height: 12 });
     });
+  });
+
+  it('keeps camera metadata out of the committed originals', async () => {
+    const photos = resolve(ROOT, 'photos');
+    const images = (await readdir(photos, { recursive: true })).filter((file) => !/\.mp3$/.test(file) && parse(file).ext);
+    const tagged = await Promise.all(images.map(async (file) => {
+      const { exif, xmp } = await sharp(join(photos, file)).metadata();
+      return exif || xmp ? [file] : [];
+    }));
+    assert.deepEqual(tagged.flat(), [], 'originals are public: remove EXIF and XMP before committing them');
   });
 });
 

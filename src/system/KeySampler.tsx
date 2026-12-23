@@ -1,80 +1,186 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Volume2, VolumeX } from 'lucide-react';
 import { builds, type Build } from '../data/builds';
 import { SAMPLE_RATE, synthesizeKey } from '../lib/acoustics';
 import { playKey, setAmbientOn, useAmbient } from '../lib/ambient';
-import { DotWave } from './DotMatrix';
 import { Keycap } from './Keycap';
 import { Panel } from './Panel';
-import { computeWaveformPeaks } from './useWaveform';
+import { SoundReading } from './SoundReading';
 
-// Keep the same sound when moving from a build to the home keyboard.
-const Board = createContext<[Build, (build: Build) => void]>([builds[0], () => {}]);
-export const useBoard = () => useContext(Board);
+// Keep the same boards when moving between a build and the home keyboard.
+const Board = createContext<{
+  board: Build;
+  select: (build: Build) => void;
+  /** The board it's being compared with, if any. */
+  rival: Build | null;
+  setRival: (build: Build | null) => void;
+}>({ board: builds[0], select: () => {}, rival: null, setRival: () => {} });
+
+export function useBoard() {
+  const { board, select } = useContext(Board);
+  return [board, select] as const;
+}
 
 export function BoardProvider({ children }: { children: React.ReactNode }) {
-  const selection = useState(builds[0]);
-  return <Board.Provider value={selection}>{children}</Board.Provider>;
+  const [board, select] = useState(builds[0]);
+  const [rival, setRival] = useState<Build | null>(null);
+  return <Board.Provider value={{ board, select, rival, setRival }}>{children}</Board.Provider>;
+}
+
+/** A board is never compared with itself: opening the rival's own page moves on to the next board. */
+export function rivalFor(board: Build, rival: Build | null) {
+  return rival === board ? builds[(builds.indexOf(board) + 1) % builds.length] : rival;
+}
+
+function BoardPick({ label, board, except, onPick, children }: {
+  label: string;
+  board: Build;
+  except: Build | null;
+  onPick: (build: Build) => void;
+  children: React.ReactNode;
+}) {
+  const pointerPick = useRef(false);
+  return (
+    <div className="relative min-w-0 rounded focus-within:ring-2 focus-within:ring-signal">
+      <span className="t-body flex items-center gap-2" aria-hidden>
+        {board.title} <ChevronDown size={15} />
+      </span>
+      <select
+        className="absolute inset-0 min-h-11 w-full cursor-pointer opacity-0"
+        aria-label={label}
+        value={board.slug}
+        onPointerDown={() => { pointerPick.current = true; }}
+        onKeyDown={() => { pointerPick.current = false; }}
+        onChange={(event) => {
+          const next = builds.find((b) => b.slug === event.target.value)!;
+          // A pointer pick should leave the next keystroke free to audition.
+          // Keep focus for arrow-key users comparing several boards.
+          if (pointerPick.current) event.currentTarget.blur();
+          onPick(next);
+        }}
+      >
+        {builds.filter((b) => b !== except).map((b) => <option key={b.slug} value={b.slug}>{b.title} · {b.sound.tone}</option>)}
+      </select>
+      {children}
+    </div>
+  );
 }
 
 export function useKeySound(fixed?: Build) {
-  const [selected, select] = useBoard();
-  const build = fixed ?? selected;
+  const { board: selected, select, rival, setRival } = useContext(Board);
+  const a = fixed ?? selected;
+  const b = rivalFor(a, rival);
+  const [side, setSide] = useState<'a' | 'b'>('a');
   const { on } = useAmbient();
-  const pointerPick = useRef(false);
+  const id = useId();
+  const lastKey = useRef('a');
   useEffect(() => { if (fixed) select(fixed); }, [fixed, select]);
 
-  const strike = useCallback((id: string) => {
-    if (on) playKey(synthesizeKey(build.sound, id), SAMPLE_RATE);
-  }, [build, on]);
+  const play = (build: Build) => {
+    if (on) playKey(synthesizeKey(build.sound, lastKey.current), SAMPLE_RATE);
+  };
+  // Switching repeats the last key, so the board is the only thing that changes.
+  const listen = (to: 'a' | 'b', build: Build) => {
+    setSide(to);
+    play(build);
+  };
+
+  const live = side === 'b' && b ? b : a;
+  /** Plays a key and returns the ms from the press to the speakers, or undefined while muted. */
+  const strike = useCallback((key: string, at = performance.now()) => {
+    lastKey.current = key;
+    if (!on) return undefined;
+    const output = playKey(synthesizeKey(live.sound, key), SAMPLE_RATE);
+    return output === undefined ? undefined : performance.now() - at + output;
+  }, [live, on]);
+
+  const tone = (build: Build, note = '') => <p className="t-caption" aria-live="polite">{build.sound.tone}{note}</p>;
+  const lanes = [
+    { side: 'a' as const, build: a, except: b, pick: fixed ? null : select },
+    ...(b ? [{ side: 'b' as const, build: b, except: a, pick: setRival }] : []),
+  ];
 
   const controls = (
-    <div className="flex items-center justify-between gap-2">
-      <div className="relative rounded focus-within:ring-2 focus-within:ring-signal">
-        {fixed ? <h2 className="t-body">sound test</h2> : (
-          <>
-            <span className="t-body flex items-center gap-2" aria-hidden>
-              {build.title} <ChevronDown size={15} />
-            </span>
-            <select
-              className="absolute inset-0 min-h-11 w-full cursor-pointer opacity-0"
-              aria-label="keyboard sound profile"
-              value={build.slug}
-              onPointerDown={() => { pointerPick.current = true; }}
-              onKeyDown={() => { pointerPick.current = false; }}
-              onChange={(event) => {
-                const next = builds[event.target.selectedIndex];
-                // A pointer pick should leave the next keystroke free to audition.
-                // Keep focus for arrow-key users comparing several boards.
-                if (pointerPick.current) event.currentTarget.blur();
-                select(next);
-                if (on) playKey(synthesizeKey(next.sound, 'a'), SAMPLE_RATE);
-              }}
-            >
-              {builds.map((b) => <option key={b.slug} value={b.slug}>{b.title} · {b.sound.tone}</option>)}
-            </select>
-          </>
-        )}
-        <p className="t-caption" aria-live="polite">{build.sound.tone} · synthesized</p>
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
+      {fixed || b ? (
+        <div>
+          {fixed && <h2 className="t-body">sound test</h2>}
+          {b ? <p className="t-caption">synthesized</p> : tone(a, ' · synthesized')}
+        </div>
+      ) : (
+        <BoardPick label="keyboard sound profile" board={a} except={null} onPick={(next) => { select(next); play(next); }}>
+          {tone(a, ' · synthesized')}
+        </BoardPick>
+      )}
+      <div className="flex gap-4">
+        <button
+          type="button"
+          className="t-small min-h-11 text-ash hover:text-bone"
+          onClick={(event) => {
+            if (event.detail) event.currentTarget.blur();
+            if (b) {
+              setRival(null);
+              setSide('a');
+            } else {
+              const next = rivalFor(a, a)!;
+              setRival(next);
+              listen('b', next);
+            }
+          }}
+        >
+          {b ? 'reset' : 'compare'}
+        </button>
+        <button
+          type="button"
+          className="t-small flex min-h-11 items-center gap-2 text-ash hover:text-bone"
+          onClick={(event) => {
+            if (event.detail) event.currentTarget.blur();
+            setAmbientOn(!on, false);
+            if (!on) playKey(synthesizeKey(live.sound, 'a'), SAMPLE_RATE);
+          }}
+        >
+          {on ? <Volume2 size={17} className="text-signal" /> : <VolumeX size={17} />}
+          {on ? 'mute' : 'unmute'}
+        </button>
       </div>
-      <button
-        type="button"
-        className="t-small flex min-h-11 items-center gap-2 text-ash hover:text-bone"
-        onClick={(event) => {
-          if (event.detail) event.currentTarget.blur();
-          setAmbientOn(!on, false);
-          if (!on) playKey(synthesizeKey(build.sound, 'a'), SAMPLE_RATE);
-        }}
-      >
-        {on ? <Volume2 size={17} className="text-signal" /> : <VolumeX size={17} />}
-        {on ? 'mute' : 'unmute'}
-      </button>
+      {b && (
+        <div role="group" aria-label="board to play" className="grid w-full grid-cols-2 gap-x-4">
+          {lanes.map((lane) => (
+            <div key={lane.side} className="flex items-start gap-2">
+              <label className="-m-2.5 cursor-pointer p-2.5">
+                <input
+                  type="radio"
+                  className="peer sr-only"
+                  id={`${id}-${lane.side}`}
+                  name={id}
+                  aria-label={`${lane.side}, ${lane.build.title}`}
+                  checked={lane.build === live}
+                  onChange={() => listen(lane.side, lane.build)}
+                  // After a click the next keystroke auditions; arrow-key users keep focus.
+                  onClick={(event) => { if (!event.currentTarget.matches(':focus-visible')) event.currentTarget.blur(); }}
+                />
+                <span className="kbd uppercase peer-checked:!border-signal peer-checked:!text-signal peer-focus-visible:ring-2 peer-focus-visible:ring-signal">{lane.side}</span>
+              </label>
+              {lane.pick ? (
+                <BoardPick
+                  label={`board ${lane.side}`}
+                  board={lane.build}
+                  except={lane.except}
+                  onPick={(next) => { lane.pick!(next); listen(lane.side, next); }}
+                >
+                  {tone(lane.build)}
+                </BoardPick>
+              ) : <div className="min-w-0"><p className="t-body">{lane.build.title}</p>{tone(lane.build)}</div>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
-  return { controls, strike };
+  return { controls, strike, lanes: lanes.map((lane) => ({ build: lane.build, live: lane.build === live, inputId: `${id}-${lane.side}` })) };
 }
 
-export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string) => void, enabled = true) {
+export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string, at: number) => void, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     function onKey(event: KeyboardEvent) {
@@ -85,34 +191,62 @@ export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string
       if (target instanceof Element && target.closest('dialog, input, textarea, select, button, a, [contenteditable], [role="slider"]')) return;
       const rect = area.current!.getBoundingClientRect();
       if (rect.bottom < 100 || rect.top > window.innerHeight - 44) return;
-      hit(event.key.toLowerCase());
+      hit(event.key.toLowerCase(), event.timeStamp);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [area, hit, enabled]);
 }
 
+const RUN_GAP_MS = 2000;
+
+/** Adds a key press to the current run of typing, or starts a new one after a pause. */
+export function addToRun(run: readonly number[], at: number) {
+  return run.length > 0 && at - run[run.length - 1] < RUN_GAP_MS ? [...run.slice(-39), at] : [at];
+}
+
+/** Words per minute at five keys a word, once there are enough presses to tell. */
+export function typingSpeed(run: readonly number[]) {
+  const span = run[run.length - 1] - run[0];
+  return run.length > 4 && span > 0 ? Math.round((run.length - 1) / 5 / (span / 60_000)) : undefined;
+}
+
 export function KeySampler({ build }: { build?: Build }) {
-  const { controls, strike } = useKeySound(build);
-  const [pressed, setPressed] = useState('');
+  const { controls, strike, lanes } = useKeySound(build);
+  const [typed, setTyped] = useState<{ key: string; down: boolean; run: number[]; latency?: number }>({ key: 'a', down: false, run: [] });
   const row = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  const hit = useCallback((id: string) => {
+  const hit = useCallback((key: string, at: number) => {
+    const latency = strike(key, at);
     clearTimeout(timer.current);
-    setPressed(id);
-    timer.current = setTimeout(() => setPressed(''), 170);
-    strike(id);
+    setTyped(({ run }) => ({ key, down: true, run: key === 'shift' ? run : addToRun(run, at), latency }));
+    timer.current = setTimeout(() => setTyped((current) => ({ ...current, down: false })), 170);
   }, [strike]);
 
   useTestKeys(row, hit);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const peaks = useMemo(() => build && computeWaveformPeaks(synthesizeKey(build.sound, pressed || 'a'), 60), [build, pressed]);
+  const comparing = lanes.length > 1;
+  const pressed = typed.down ? typed.key : '';
   const alpha = pressed && ![' ', 'shift', 's', 'enter'].includes(pressed) ? pressed : 'a';
+  const wpm = typingSpeed(typed.run);
   return (
     <Panel as="section" className="!pt-4 max-sm:!px-3">
       {controls}
-      {peaks && <DotWave peaks={peaks} rows={13} progress={pressed ? 1 : 0} className="mt-3" />}
+      {(build || comparing) && (
+        <div className={`mt-3 grid gap-x-4 ${comparing ? 'grid-cols-2' : ''}`}>
+          {lanes.map((lane) => (
+            <SoundReading
+              key={lane.inputId}
+              sound={lane.build.sound}
+              keyId={typed.key}
+              lit={lane.live && typed.down}
+              columns={comparing ? 30 : 60}
+              inputId={comparing ? lane.inputId : undefined}
+            />
+          ))}
+        </div>
+      )}
       <div ref={row} className="mt-4 grid grid-cols-[1fr_1fr_1.35fr_2fr_1.5fr] gap-1">
         {[alpha, 's', 'shift', ' ', 'enter'].map((id, i) => (
           <Keycap
@@ -125,11 +259,15 @@ export function KeySampler({ build }: { build?: Build }) {
             down={pressed === id}
             onClick={(event) => {
               if (event.detail) event.currentTarget.blur();
-              hit(id);
+              hit(id, event.timeStamp);
             }}
           />
         ))}
       </div>
+      <dl className="t-caption mt-3 flex justify-between tabular-nums">
+        <div className="flex gap-2"><dt>wpm</dt><dd className="text-bone">{wpm ?? '–'}</dd></div>
+        <div className="flex gap-2"><dt>latency</dt><dd className="text-bone">{typed.latency === undefined ? '–' : `${Math.round(typed.latency)} ms`}</dd></div>
+      </dl>
     </Panel>
   );
 }

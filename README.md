@@ -37,7 +37,7 @@ A photo archive of the custom mechanical keyboards I have built, published at [t
 
 - **Archive.** [`src/data/builds.ts`](src/data/builds.ts) holds every board's photos, parts list, and notes. React Router handles navigation, and Vite writes a static HTML file for each route in [`src/routes.ts`](src/routes.ts).
 - **3D views.** Three.js renders the interactive keyboard in [`src/system/Keyboard3D.tsx`](src/system/Keyboard3D.tsx) and the globe in [`src/components/GlobeBanner.tsx`](src/components/GlobeBanner.tsx) on the commissions page.
-- **Sound tests.** Press Space to play or pause a typing recording in [`src/system/SoundTest.tsx`](src/system/SoundTest.tsx). While board recordings are being added, `/system` includes a synthesized sample you can test locally.
+- **Sound tests.** Type on any two boards side by side in [`src/system/KeySampler.tsx`](src/system/KeySampler.tsx). [`src/lib/acoustics.ts`](src/lib/acoustics.ts) synthesizes each key and measures its peak, decay, pitch and spectrum from the same samples. Once a board has a typing recording, [`src/system/SoundTest.tsx`](src/system/SoundTest.tsx) plays it instead. With sound on, press Space to play or pause it. While board recordings are being added, `/system` includes a synthesized sample you can test locally.
 - **Photos.** [`scripts/photos.mjs`](scripts/photos.mjs) runs before dev and production builds. Sharp writes responsive WebP copies at 640 px, 1600 px, and 2560 px wide, skipping unchanged files and never enlarging originals.
 
 ## Run locally
@@ -58,7 +58,7 @@ node --test "scripts/test-*.mjs"
 npm run build
 ```
 
-`npm test` checks site integrity, audio controls, photos, and routes. The Node command runs the full script test suite. Run `npm run preview` to inspect the production build.
+`npm test` checks site integrity, audio controls, the sound test, photos, and routes. The Node command runs the full script test suite. Run `npm run preview` to inspect the production build.
 
 <details>
 <summary>Adding a keyboard build</summary>

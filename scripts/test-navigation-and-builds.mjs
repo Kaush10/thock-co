@@ -371,7 +371,7 @@ describe('BuildPage stale photo index, bounds, keyboard guards, and note keys (s
     `);
     const systemStub = makeStubUrl(`
       export const Kbd = () => null;
-      export const Ledger = () => null;
+      export const SpecSheet = () => null;
       export const KeySampler = () => null;
       export const SoundTest = () => null;
     `);

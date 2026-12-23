@@ -167,7 +167,6 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
 
       const second = await buildPhotos({ sourceDir, outputDir, widths: [16, 32] });
       assert.deepEqual(second, { written: 0, skipped: 3 });
-      assert.deepEqual(WIDTHS, [640, 1600]);
     });
   });
 
@@ -254,6 +253,46 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
     });
   });
 
+  it('writes a 2560 px wide tier for large originals', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'wide-board');
+      await mkdir(buildDir, { recursive: true });
+      await solidImage(4032, 3024).jpeg().toFile(join(buildDir, 'cover.jpg'));
+
+      await buildPhotos({ sourceDir, outputDir });
+
+      assert.deepEqual(await imageSize(join(outputDir, 'wide-board', 'cover-2560.webp')), { width: 2560, height: 1920 });
+    });
+  });
+
+  it('caps every tier at the width of a smaller original and skips it on the next run', async () => {
+    await withTempDirs(async ({ sourceDir, outputDir }) => {
+      const buildDir = join(sourceDir, 'small-board');
+      await mkdir(buildDir, { recursive: true });
+      await solidImage(1200, 900).jpeg().toFile(join(buildDir, 'cover.jpg'));
+
+      const first = await buildPhotos({ sourceDir, outputDir });
+      assert.deepEqual(first, { written: 3, skipped: 0 });
+      const sizes = await Promise.all(
+        [640, 1600, 2560].map((width) => imageSize(join(outputDir, 'small-board', `cover-${width}.webp`))),
+      );
+      assert.deepEqual(sizes, [
+        { width: 640, height: 480 },
+        { width: 1200, height: 900 },
+        { width: 1200, height: 900 },
+      ]);
+
+      const second = await buildPhotos({ sourceDir, outputDir });
+      assert.deepEqual(second, { written: 0, skipped: 3 });
+    });
+  });
+
+  it('writes exactly the widths that photoProps offers the browser', async () => {
+    const { photoProps } = await loadTsModule('src/lib/photo.ts');
+    const offered = photoProps('azoth/cover', '100vw').srcSet.split(', ');
+    assert.deepEqual(offered, WIDTHS.map((width) => `/builds/azoth/cover-${width}.webp ${width}w`));
+  });
+
   it('regenerates short portrait targets from the old square fit even when their mtime is newer than source', async () => {
     await withTempDirs(async ({ sourceDir, outputDir }) => {
       const buildDir = join(sourceDir, 'portrait-board');
@@ -274,12 +313,12 @@ describe('buildPhotos atomic pipeline (scripts/photos.mjs)', () => {
       }
 
       const first = await buildPhotos({ sourceDir, outputDir });
-      assert.deepEqual(first, { written: 2, skipped: 0 });
+      assert.deepEqual(first, { written: 3, skipped: 0 });
       assert.deepEqual(await imageSize(join(buildOutDir, 'cover-640.webp')), { width: 640, height: 853 });
       assert.deepEqual(await imageSize(join(buildOutDir, 'cover-1600.webp')), { width: 1600, height: 2133 });
 
       const second = await buildPhotos({ sourceDir, outputDir });
-      assert.deepEqual(second, { written: 0, skipped: 2 });
+      assert.deepEqual(second, { written: 0, skipped: 3 });
     });
   });
 

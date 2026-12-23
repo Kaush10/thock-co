@@ -4,12 +4,12 @@ import { dirname, parse, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { WIDTHS } from './photos.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|avif|tiff?)$/i;
-const GENERATED_WIDTHS = [640, 1600];
 
 let moduleCounter = 0;
 
@@ -202,7 +202,7 @@ describe('build photo asset integrity (src/data/builds.ts)', () => {
     for (const build of builds) {
       const refs = new Set([build.image, ...build.images]);
       for (const ref of refs) {
-        for (const width of GENERATED_WIDTHS) {
+        for (const width of WIDTHS) {
           const outFile = resolve(generatedRoot, `${ref}-${width}.webp`);
           assert.ok(existsSync(outFile), `missing generated photo asset: public/builds/${ref}-${width}.webp`);
         }

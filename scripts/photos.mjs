@@ -12,7 +12,7 @@ import { join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
-export const WIDTHS = [640, 1600];
+export const WIDTHS = [640, 1600, 2560];
 const SOURCE = 'photos';
 const OUTPUT = 'public/builds';
 const IMAGE = /\.(jpe?g|png|webp|heic|avif|tiff?)$/i;

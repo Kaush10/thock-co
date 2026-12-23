@@ -201,7 +201,7 @@ describe('photo and sound URL normalization (src/lib/photo.ts)', () => {
     assert.equal(photoUrl('/azoth/cover', 640), '/builds/azoth/cover-640.webp');
     assert.deepEqual(photoProps('azoth/cover', '100vw'), {
       src: '/builds/azoth/cover-1600.webp',
-      srcSet: '/builds/azoth/cover-640.webp 640w, /builds/azoth/cover-1600.webp 1600w',
+      srcSet: '/builds/azoth/cover-640.webp 640w, /builds/azoth/cover-1600.webp 1600w, /builds/azoth/cover-2560.webp 2560w',
       sizes: '100vw',
     });
     assert.equal(soundUrl('azoth'), '/builds/azoth/sound.mp3');

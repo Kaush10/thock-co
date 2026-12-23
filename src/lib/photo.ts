@@ -1,7 +1,7 @@
 // Build photos are referenced as "<build-slug>/<name>" (e.g. "azoth/cover").
 // scripts/photos.mjs generates each one at these widths.
 
-const WIDTHS = [640, 1600] as const;
+const WIDTHS = [640, 1600, 2560] as const;
 type Width = (typeof WIDTHS)[number];
 
 export function normalizeBaseUrl(base: string | undefined): string {

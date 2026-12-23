@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.svg">
-  <img src="docs/readme/hero-light.svg" width="860" alt="thock&co. — custom mechanical keyboard builds, tuning notes, and photography.">
+  <img src="docs/readme/hero-light.svg" width="860" alt="thock&amp;co. custom mechanical keyboard builds, tuning notes, and photography.">
 </picture>
 
 <br>
@@ -11,28 +11,38 @@
 
 </div>
 
-This is a photo archive of the custom mechanical keyboards I’ve built. Pick a board, then use ← and → to browse the rest.
+A photo archive of the custom mechanical keyboards I have built, published at [thockco.com](https://thockco.com). Pick a board, then use the left and right arrow keys to browse the rest. The 3D keyboard at the bottom of the home page responds to clicks and live typing on your own board.
 
 <div align="center">
 
-<img src="docs/readme/gallery.webp" width="860" alt="Custom mechanical keyboard builds: Bauer Lite, Azoth, Neo Ergo, and NuPhy 65.">
-
-<sub>[Bauer Lite](https://thockco.com/builds/bauer-lite) &nbsp;·&nbsp; [Azoth](https://thockco.com/builds/azoth) &nbsp;·&nbsp; [Neo Ergo](https://thockco.com/builds/neo-ergo) &nbsp;·&nbsp; [NuPhy 65](https://thockco.com/builds/nuphy65)</sub>
+<a href="https://thockco.com/builds/bauer-lite"><img src="docs/readme/builds/bauer-lite.webp" width="49%" alt="Bauer Lite"></a>
+<a href="https://thockco.com/builds/azoth"><img src="docs/readme/builds/azoth.webp" width="49%" alt="Azoth"></a>
+<a href="https://thockco.com/builds/azoth-dev"><img src="docs/readme/builds/azoth-dev.webp" width="49%" alt="Azoth Dev"></a>
+<a href="https://thockco.com/builds/azoth-gmk"><img src="docs/readme/builds/azoth-gmk.webp" width="49%" alt="Azoth GMK"></a>
+<a href="https://thockco.com/builds/neo-ergo"><img src="docs/readme/builds/neo-ergo.webp" width="49%" alt="Neo Ergo"></a>
+<a href="https://thockco.com/builds/nuphy65"><img src="docs/readme/builds/nuphy65.webp" width="49%" alt="NuPhy 65"></a>
 
 </div>
 
-The 3D keyboard at the bottom of the home page works. Click the keys to write me a message, or type on your own board and watch the keys light up.
-
 ## How it works
 
-- **Archive.** One [TypeScript file](src/data/builds.ts) lists each board’s photos, parts and notes. React Router handles navigation. Vite writes an HTML file for each [route](src/routes.ts) with its own title and description.
-- **3D views.** Three.js renders the [keyboard](src/system/Keyboard3D.tsx) and the [globe](src/components/GlobeBanner.tsx). On desktop, spin the globe on the [commissions page](https://thockco.com/commissions) to find Champaign, Illinois.
-- **Sound tests.** Press Space to play or pause a typing recording. The [player](src/system/SoundTest.tsx) lights up the waveform as it plays. There are no board recordings yet, so `/system` includes a synthesized typing sample you can try locally.
-- **Photos.** [The photo script](scripts/photos.mjs) runs automatically before dev and production builds. Sharp makes responsive WebP copies at 640 and 1600 px on the long edge, skipping unchanged files and never enlarging originals.
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/architecture-dark.svg">
+  <img src="docs/readme/architecture-light.svg" width="860" alt="How it works: photos and src/data/builds.ts pass through scripts/photos.mjs and src/routes.ts to thockco.com.">
+</picture>
+
+</div>
+
+- **Archive.** [`src/data/builds.ts`](src/data/builds.ts) holds every board's photos, parts list, and notes. React Router handles navigation, and Vite writes a static HTML file for each route in [`src/routes.ts`](src/routes.ts).
+- **3D views.** Three.js renders the interactive keyboard in [`src/system/Keyboard3D.tsx`](src/system/Keyboard3D.tsx) and the globe in [`src/components/GlobeBanner.tsx`](src/components/GlobeBanner.tsx) on the commissions page.
+- **Sound tests.** Press Space to play or pause a typing recording in [`src/system/SoundTest.tsx`](src/system/SoundTest.tsx). While board recordings are being added, `/system` includes a synthesized sample you can test locally.
+- **Photos.** [`scripts/photos.mjs`](scripts/photos.mjs) runs before dev and production builds. Sharp writes responsive WebP copies at 640 px, 1600 px, and 2560 px wide, skipping unchanged files and never enlarging originals.
 
 ## Run locally
 
-Use Node.js 22 and npm.
+Requires Node.js 22 and npm.
 
 ```sh
 npm ci
@@ -48,19 +58,19 @@ node --test "scripts/test-*.mjs"
 npm run build
 ```
 
-`npm test` covers site integrity and audio controls. The Node command runs the full suite. Use `npm run preview` to inspect the production build.
+`npm test` checks site integrity, audio controls, photos, and routes. The Node command runs the full script test suite. Run `npm run preview` to inspect the production build.
 
 <details>
-<summary>Adding a new keyboard build</summary>
+<summary>Adding a keyboard build</summary>
 
 <br>
 
-1. Put originals in `photos/<slug>/`, for example `cover.jpg` and `1.jpg`. Add a typing recording as `sound.mp3` if you have one.
-2. Add the board to [the build list](src/data/builds.ts). Reference photos without extensions, for example `<slug>/cover` and `<slug>/1`.
-3. Run `npm run photos` to refresh the gallery while the dev server is running. Commit the originals. Git ignores the generated copies in `public/builds/`.
+1. Place original photos in `photos/<slug>/`, such as `cover.jpg` and `1.jpg`. Add a typing recording as `sound.mp3` if available.
+2. Add the board entry to [`src/data/builds.ts`](src/data/builds.ts) and reference photos without file extensions, such as `<slug>/cover`.
+3. Run `npm run photos` to regenerate WebP assets while the dev server is running. Commit originals only; Git ignores generated copies in `public/builds/`.
 
 </details>
 
 ## License
 
-[MIT](LICENSE) © 2026 Kaushal Rajesh
+[MIT License](LICENSE). Copyright 2026 Kaushal Rajesh.

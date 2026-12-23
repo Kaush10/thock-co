@@ -13,7 +13,7 @@ export function HomeHero() {
     <section className="hero">
       <Link to={`/builds/${build.slug}`} aria-label={`see ${build.title}`} className="hero-photo">
         {builds.map((b) => (
-          <img key={b.slug} {...photoProps(b.feature ?? b.image, '(min-width: 768px) 65vw, 100vw')}
+          <img key={b.slug} {...photoProps(b.feature ?? b.image, '(min-width: 768px) max(64vw, min(125vh, 74rem)), 100vw')}
             loading={b === build ? 'eager' : 'lazy'}
             alt="" className={b === build ? 'opacity-100' : 'opacity-0'} />
         ))}

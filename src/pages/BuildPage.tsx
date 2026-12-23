@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { builds } from '../data/builds';
 import { photoProps, photoUrl, soundUrl } from '../lib/photo';
-import { Kbd, KeySampler, Ledger, SoundTest } from '../system';
+import { Kbd, KeySampler, SoundTest, SpecSheet } from '../system';
 import { NotFoundPage } from './NotFoundPage';
 
 export interface BuildKeyEventLike {
@@ -165,10 +165,10 @@ export const BuildPage: React.FC = () => {
           {import.meta.env?.RECORDED_BUILDS.includes(build.slug)
             ? <SoundTest key={build.slug} src={soundUrl(build.slug)} />
             : <KeySampler key={build.slug} build={build} />}
-
-          {build.parts.length > 0 && <Ledger rows={build.parts} />}
         </aside>
       </section>
+
+      <div className="mt-10 md:mt-16"><SpecSheet build={build} /></div>
 
       {build.notes.length > 0 && (
         <section className="mt-14 lg:max-w-[calc(100%-29.5rem)]">

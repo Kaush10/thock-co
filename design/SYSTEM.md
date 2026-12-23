@@ -58,9 +58,11 @@ Radii: `stage` 28px (photos), `panel` 20px, `cap` 12px.
 | `Kbd` | a key named inside a sentence |
 | `LedText` | text on an LED display; long text shows its end |
 | `DotWave` | an audio waveform as an LED meter |
-| `SoundTest` | a board's recording: waveform, play keycap, space to toggle |
+| `KeySampler` | type on a board, or compare two: waveform, spectrum, peak, decay and pitch of the last key |
+| `SoundTest` | a board's recording: waveform, play keycap, space to toggle while sound is on |
 | `Lamp` | a status light: `inbox open`, `bench full` |
-| `Ledger` | a spec sheet with dotted leaders |
+| `Ledger` | rows of facts with dotted leaders |
+| `SpecSheet` | a board's parts, and how each kind of key sounds on it |
 | `Panel` | the housing for anything lit |
 
 ## Voice

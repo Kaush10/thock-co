@@ -37,3 +37,52 @@ export function synthesizeKey(profile: SoundProfile, key: string) {
   strike(impact + 56, 0.065, 1.34, decayMs * 0.48);
   return samples;
 }
+
+export interface KeyReading {
+  /** From the start of the press to its loudest moment. */
+  peakMs: number;
+  /** From the loudest moment until the strike has dropped 20 dB. */
+  decayMs: number;
+  /** The strongest tone. */
+  pitchHz: number;
+  /** Strength of each tone from LOW_HZ to HIGH_HZ, evenly spaced by ear. */
+  spectrum: number[];
+}
+
+export const LOW_HZ = 100;
+export const HIGH_HZ = 8000;
+const TONES = 480;
+// Longer than half a cycle of the deepest spacebar, so a zero crossing isn't taken for silence.
+const QUIET = SAMPLE_RATE * 0.003;
+
+/** Measures a key from the samples that get played, not from the profile behind them. */
+export function readKey(samples: Float32Array): KeyReading {
+  let peak = 0;
+  samples.forEach((sample, i) => { if (Math.abs(sample) > Math.abs(samples[peak])) peak = i; });
+  const floor = Math.abs(samples[peak]) / 10;
+  let end = peak;
+  for (let i = peak; i < samples.length && i - end < QUIET; i++) {
+    if (Math.abs(samples[i]) > floor) end = i;
+  }
+
+  const toneAt = (i: number) => LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / (TONES - 1));
+  // Goertzel: how much of one tone is in the signal, without a full transform.
+  const spectrum = Array.from({ length: TONES }, (_, i) => {
+    const turn = 2 * Math.cos(2 * Math.PI * toneAt(i) / SAMPLE_RATE);
+    let last = 0;
+    let before = 0;
+    for (let n = 0; n < samples.length; n++) {
+      const next = samples[n] + turn * last - before;
+      before = last;
+      last = next;
+    }
+    return Math.sqrt(Math.max(0, last * last + before * before - turn * last * before));
+  });
+
+  return {
+    peakMs: peak * 1000 / SAMPLE_RATE,
+    decayMs: (end - peak) * 1000 / SAMPLE_RATE,
+    pitchHz: toneAt(spectrum.indexOf(Math.max(...spectrum))),
+    spectrum,
+  };
+}

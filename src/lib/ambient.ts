@@ -56,7 +56,10 @@ function emit(next: Partial<AmbientState>) {
   listeners.forEach((listener) => listener());
 }
 
-/** One output for overlapping strikes. Never initialize audio on a muted visit. */
+/**
+ * One output for overlapping strikes. Never initialize audio on a muted visit.
+ * Returns how long the browser takes to get it to the speakers, in ms.
+ */
 export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number) {
   if (!state.on || typeof AudioContext === 'undefined') return;
   if (!keys) {
@@ -78,6 +81,7 @@ export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number) 
   source.playbackRate.value = 0.99 + Math.random() * 0.02;
   source.connect(output);
   source.start();
+  return (context.baseLatency + (context.outputLatency || 0)) * 1000;
 }
 
 function fadeTo(target: number, then?: () => void) {

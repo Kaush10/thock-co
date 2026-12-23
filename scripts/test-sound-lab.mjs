@@ -1,0 +1,312 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import React from 'react';
+import * as jsx from 'react/jsx-runtime';
+import ts from 'typescript';
+
+const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
+
+// Just enough of React to run the real components: hooks, context and refs.
+let slots;
+let cursor;
+let dirty = false;
+let effects = [];
+const slot = (initial) => (slots[cursor++] ??= initial());
+const changed = (a, b) => !a || !b || a.some((dep, i) => dep !== b[i]);
+function memoize(make, deps) {
+  const s = slot(() => ({}));
+  if (changed(s.deps, deps)) Object.assign(s, { deps, value: make() });
+  return s.value;
+}
+const react = {
+  createContext(value) {
+    const context = { value };
+    context.Provider = Object.assign(() => {}, { context });
+    return context;
+  },
+  useContext: (context) => context.value,
+  useState(initial) {
+    const s = slot(() => ({ value: initial }));
+    return [s.value, (next) => {
+      const value = typeof next === 'function' ? next(s.value) : next;
+      dirty ||= value !== s.value;
+      s.value = value;
+    }];
+  },
+  useRef: (current) => slot(() => ({ current })),
+  useId: () => slot(() => ({ id: `id${Math.random()}` })).id,
+  useMemo: memoize,
+  useCallback: (fn, deps) => memoize(() => fn, deps),
+  useEffect(effect, deps) {
+    const s = slot(() => ({}));
+    if (!changed(s.deps, deps)) return;
+    s.deps = deps;
+    effects.push(() => {
+      s.cleanup?.();
+      s.cleanup = effect();
+    });
+  },
+  memo: (component) => component,
+  forwardRef: (render) => (props) => render(props, null),
+};
+
+let sound;
+const played = [];
+const ambient = {
+  useAmbient: () => sound,
+  setAmbientOn: (on) => { sound = { on }; dirty = true; },
+  playKey: (samples) => { played.push(samples); return 10; },
+  duckAmbient() {},
+};
+
+const modules = new Map();
+function load(file) {
+  if (file === join(SRC, 'lib/ambient')) return ambient;
+  const path = ['.ts', '.tsx'].map((ext) => file + ext).find(existsSync);
+  if (!modules.has(path)) {
+    const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
+      fileName: path,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    });
+    const exports = {};
+    modules.set(path, exports);
+    const packages = { react, 'react/jsx-runtime': jsx, 'lucide-react': new Proxy({}, { get: () => 'svg' }) };
+    new Function('require', 'exports', outputText)((name) => packages[name] ?? load(resolve(dirname(path), name)), exports);
+  }
+  return modules.get(path);
+}
+
+const { builds } = load(join(SRC, 'data/builds'));
+const { readKey, SAMPLE_RATE, synthesizeKey } = load(join(SRC, 'lib/acoustics'));
+const { addToRun, BoardProvider, KeySampler, typingSpeed } = load(join(SRC, 'system/KeySampler'));
+const { SoundTest } = load(join(SRC, 'system/SoundTest'));
+const { SpecSheet } = load(join(SRC, 'system/SpecSheet'));
+const [bauer, azoth, dev] = builds;
+
+let keydown;
+beforeEach(() => {
+  sound = { on: true };
+  played.length = 0;
+  keydown = new Set();
+  globalThis.window = {
+    innerHeight: 800,
+    matchMedia: () => ({ matches: true }),
+    addEventListener: (_, listener) => keydown.add(listener),
+    removeEventListener: (_, listener) => keydown.delete(listener),
+  };
+  globalThis.Element = globalThis.HTMLElement = class {
+    constructor(tag) { this.tag = tag; }
+    closest(selector) { return selector.split(', ').includes(this.tag) ? this : null; }
+  };
+});
+
+function mount(root) {
+  const hooks = new Map();
+  let nodes;
+  function visit(element, path) {
+    if (Array.isArray(element)) return element.forEach((child, i) => visit(child, `${path}/${child?.key ?? i}`));
+    if (!React.isValidElement(element)) return;
+    const { type, props, ref } = element;
+    if (typeof type !== 'function') {
+      nodes.push(element);
+      if (ref) ref.current = { getBoundingClientRect: () => ({ top: 200, bottom: 300 }) };
+      return visit(props.children, path);
+    }
+    if (type.context) {
+      type.context.value = props.value;
+      return visit(props.children, path);
+    }
+    const id = `${path}:${type.name}`;
+    if (!hooks.has(id)) hooks.set(id, []);
+    slots = hooks.get(id);
+    cursor = 0;
+    visit(type(props), id);
+  }
+  function render() {
+    do {
+      dirty = false;
+      nodes = [];
+      visit(root, '');
+      effects.splice(0).forEach((run) => run());
+    } while (dirty);
+  }
+  const text = (node) => Array.isArray(node) ? node.map(text).join('') : React.isValidElement(node) ? text(node.props.children) : typeof node === 'string' || typeof node === 'number' ? String(node) : '';
+  render();
+  const view = {
+    find: (label) => nodes.find((node) => (node.props['aria-label'] ?? (node.type === 'button' && text(node))) === label),
+    all: (type) => nodes.filter((node) => node.type === type).map(text),
+    act(label, event, details = {}) {
+      const node = view.find(label);
+      assert.ok(node, `no control called "${label}"`);
+      node.props[event]({ detail: 1, timeStamp: performance.now(), currentTarget: { blur() {}, matches: () => false }, ...details });
+      render();
+    },
+    key(key, details = {}) {
+      let prevented = false;
+      const event = { key, code: key === ' ' ? 'Space' : key, timeStamp: performance.now(), preventDefault: () => { prevented = true; }, ...details };
+      for (const listener of [...keydown]) listener(event);
+      render();
+      return prevented;
+    },
+    /** Shows another page without losing the chosen boards. */
+    show(next) { root = next; render(); },
+  };
+  return view;
+}
+
+const sampler = (build) => jsx.jsx(BoardProvider, { children: jsx.jsx(KeySampler, { build }) });
+const heard = () => played.splice(0).map((samples) => {
+  for (const { title, sound: voice } of builds) {
+    for (const key of ['a', 'k', ' ', 'enter']) {
+      if (synthesizeKey(voice, key).every((sample, i) => sample === samples[i])) return `${title}: ${key}`;
+    }
+  }
+  return 'unknown';
+});
+
+test('compare plays the same key on each board as you switch between them', () => {
+  const view = mount(sampler());
+  view.key('k');
+  view.act('compare', 'onClick');
+  view.act('a, Bauer Lite', 'onChange');
+  view.key('Enter');
+  view.act('b, Azoth', 'onChange');
+  view.key('k');
+  assert.deepEqual(heard(), ['Bauer Lite: k', 'Azoth: k', 'Bauer Lite: k', 'Bauer Lite: enter', 'Azoth: enter', 'Azoth: k']);
+});
+
+test('picking a board for one side plays it and leaves the other side alone', () => {
+  const view = mount(sampler());
+  view.act('compare', 'onClick');
+  view.act('board b', 'onChange', { target: { value: 'azoth-gmk' } });
+  view.act('board a', 'onChange', { target: { value: 'neo-ergo' } });
+  assert.deepEqual(heard(), ['Azoth: a', 'Azoth GMK: a', 'Neo Ergo: a']);
+  assert.ok(view.find('a, Neo Ergo').props.checked);
+  assert.equal(view.find('b, Azoth GMK').props.checked, false);
+});
+
+test('reset goes back to the first board', () => {
+  const view = mount(sampler());
+  view.act('compare', 'onClick');
+  view.act('reset', 'onClick');
+  heard();
+  view.key('k');
+  assert.deepEqual(heard(), ['Bauer Lite: k']);
+  assert.equal(view.find('b, Azoth'), undefined);
+});
+
+test('the compared board stays when you open other builds, and is never the build itself', () => {
+  const view = mount(sampler(bauer));
+  view.act('compare', 'onClick');
+  assert.ok(view.find('b, Azoth'));
+  view.show(sampler(dev));
+  assert.ok(view.find('a, Azoth Dev') && view.find('b, Azoth'));
+  view.show(sampler(azoth));
+  assert.ok(view.find('a, Azoth') && view.find('b, Azoth Dev'));
+});
+
+test('muted, every control still works and nothing plays', () => {
+  sound = { on: false };
+  const view = mount(sampler());
+  view.act('compare', 'onClick');
+  view.act('a, Bauer Lite', 'onChange');
+  view.act('board b', 'onChange', { target: { value: 'nuphy65' } });
+  view.key('k');
+  assert.deepEqual(played, []);
+  assert.ok(view.find('b, NuPhy 65').props.checked);
+  assert.equal(view.all('dd').at(-1), '–');
+});
+
+test('the readings follow the key and the board', () => {
+  const view = mount(sampler(bauer));
+  const readings = () => view.all('dd').slice(0, -2).join();
+  const letter = readings();
+  view.act('compare', 'onClick');
+  assert.ok(readings().startsWith(letter));
+  view.act('space', 'onClick');
+  assert.ok(!readings().startsWith(letter));
+});
+
+test('the sampler never takes Space or a key typed into a control', () => {
+  for (const on of [true, false]) {
+    sound = { on };
+    const view = mount(sampler());
+    assert.equal(view.key(' '), false);
+    for (const tag of ['input', 'textarea', 'select']) {
+      assert.equal(view.key(' ', { target: new Element(tag) }), false);
+      assert.equal(view.key('k', { target: new Element(tag) }), false);
+    }
+    assert.deepEqual(played, []);
+  }
+});
+
+test('a recording takes Space only while sound is on and nobody is typing', () => {
+  globalThis.Audio = class {
+    addEventListener() {}
+    removeEventListener() {}
+    pause() {}
+    play() { played.push('recording'); return new Promise(() => {}); }
+  };
+  globalThis.fetch = () => new Promise(() => {});
+  const recording = jsx.jsx(SoundTest, { src: '/sound.mp3' });
+
+  sound = { on: false };
+  assert.equal(mount(recording).key(' '), false);
+  assert.deepEqual(played, []);
+
+  keydown.clear();
+  sound = { on: true };
+  const view = mount(recording);
+  assert.equal(view.key(' ', { target: new Element('textarea') }), false);
+  assert.deepEqual(played, []);
+  assert.equal(view.key(' '), true);
+  assert.deepEqual(played, ['recording']);
+});
+
+test('readKey finds the pitch, peak and decay of a strike, without the key coming back up', () => {
+  const fade = 0.008;
+  const strike = (t, level) => (t < 0 ? 0 : level * Math.exp(-t / fade) * Math.cos(2 * Math.PI * 1000 * t));
+  const samples = Float32Array.from({ length: SAMPLE_RATE * 0.12 }, (_, i) => {
+    const t = i / SAMPLE_RATE;
+    return strike(t - 0.01, 0.5) + strike(t - 0.07, 0.15);
+  });
+  const { peakMs, decayMs, pitchHz } = readKey(samples);
+  assert.equal(Math.round(peakMs), 10);
+  assert.ok(Math.abs(decayMs - fade * Math.log(10) * 1000) < 1, `decay ${decayMs}`);
+  assert.ok(Math.abs(pitchHz - 1000) < 6, `pitch ${pitchHz}`);
+});
+
+test('the readings tell the six boards apart', () => {
+  const read = (build, key = 'a') => readKey(synthesizeKey(build.sound, key));
+  for (const build of builds) {
+    assert.ok(read(build, ' ').pitchHz < read(build).pitchHz, `${build.title} has a deeper spacebar`);
+    assert.equal(read(build).peakMs > 6, build.sound.tactile, `${build.title} peaks after its bump`);
+  }
+  assert.equal(new Set(builds.map((build) => read(build).pitchHz)).size, builds.length);
+});
+
+test('wpm counts five keys a word and starts again after a pause', () => {
+  const type = (count, gap, run = [], from = 0) => {
+    for (let i = 0; i < count; i++) run = addToRun(run, from + i * gap);
+    return run;
+  };
+  assert.equal(typingSpeed([]), undefined);
+  assert.equal(typingSpeed(type(4, 200)), undefined);
+  assert.equal(typingSpeed(type(11, 200)), 60);
+  assert.equal(typingSpeed(type(100, 100)), 120);
+  assert.deepEqual(type(1, 0, type(11, 200), 9000), [9000]);
+});
+
+test('the spec sheet lists the parts it is given and invents none', () => {
+  const rows = (build) => {
+    const view = mount(jsx.jsx(SpecSheet, { build }));
+    return view.all('dt').map((label, i) => [label, view.all('dd')[i]]);
+  };
+  const voice = [['tone', 'deep thock'], ['feel', 'linear'], ['source', 'synthesized']];
+  assert.deepEqual(rows({ ...bauer, parts: [] }), voice);
+  const parts = [['mount', 'gasket'], ['plate', 'polycarbonate']];
+  assert.deepEqual(rows({ ...bauer, parts }), [...parts, ...voice]);
+});

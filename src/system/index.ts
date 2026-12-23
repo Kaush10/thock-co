@@ -6,4 +6,5 @@ export { Lamp } from './Lamp';
 export { Ledger } from './Ledger';
 export { Panel } from './Panel';
 export { SoundTest } from './SoundTest';
+export { SpecSheet } from './SpecSheet';
 export { useWaveform } from './useWaveform';

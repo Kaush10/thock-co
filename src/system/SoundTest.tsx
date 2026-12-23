@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { duckAmbient } from '../lib/ambient';
+import { duckAmbient, useAmbient } from '../lib/ambient';
 import { DotWave } from './DotMatrix';
 import { Keycap, Kbd } from './Keycap';
 import { Panel } from './Panel';
@@ -22,7 +22,7 @@ const INTERACTIVE_SELECTOR =
 
 /**
  * A board's typing test: the recording drawn as an LED meter that lights up as
- * it plays. Space plays and pauses it anywhere on the page.
+ * it plays. With sound on, Space plays and pauses it anywhere on the page.
  */
 export function SoundTest({ src, note, title = 'sound test' }: { src?: string; note?: string; title?: string }) {
   const peaks = useWaveform(src, COLUMNS);
@@ -36,6 +36,9 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
   const [missing, setMissing] = useState(false);
 
   const recorded = Boolean(src) && !missing;
+  const { on } = useAmbient();
+  // While muted, Space keeps scrolling the page. It can always stop a recording that's playing.
+  const spaceToggles = recorded && (on || playing);
 
   useEffect(() => {
     setPlaying(false);
@@ -128,11 +131,11 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
     );
   };
 
-  // Space anywhere on the page when a recording exists, unless the visitor is typing or on another control.
+  // Unless the visitor is typing or on another control.
   const toggleRef = useRef(toggle);
   toggleRef.current = toggle;
   useEffect(() => {
-    if (!recorded) return;
+    if (!spaceToggles) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -144,7 +147,7 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [recorded]);
+  }, [spaceToggles]);
   // Touch screens have no space bar to point at.
   const finePointer = typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches;
   return (
@@ -172,11 +175,11 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
           onClick={toggle}
           disabled={!recorded}
           aria-label={playing ? 'pause the sound test' : 'play the sound test'}
-          legend={`${playing ? '❚❚' : '▶'}  ${finePointer ? 'space' : playing ? 'pause' : 'play'}`}
+          legend={`${playing ? '❚❚' : '▶'}  ${finePointer && spaceToggles ? 'space' : playing ? 'pause' : 'play'}`}
           className="min-w-32"
         />
         <p className="t-caption">
-          {recorded ? (note ?? <>press <Kbd>space</Kbd> to play or pause.</>) : 'no recording yet.'}
+          {recorded ? (note ?? (spaceToggles && <>press <Kbd>space</Kbd> to play or pause.</>)) : 'no recording yet.'}
         </p>
       </div>
     </Panel>

@@ -87,6 +87,15 @@ export function synthesizeRun(profile: SoundProfile) {
   return samples;
 }
 
+/** One key from a recording, which plays whichever key is pressed. */
+export interface RecordedKey {
+  tone: string;
+  samples: Float32Array<ArrayBuffer>;
+}
+export type KeySound = SoundProfile | RecordedKey;
+
+export const keySamples = (sound: KeySound, key: string) => ('samples' in sound ? sound.samples : synthesizeKey(sound, key));
+
 export interface KeyReading {
   /** From the start of the press to its loudest moment. */
   peakMs: number;

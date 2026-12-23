@@ -53,7 +53,11 @@ const react = {
   useDeferredValue: (value) => value,
   memo: (component) => component,
   forwardRef: (render) => (props) => render(props, null),
+  lazy: () => () => null,
+  Suspense: 'div',
 };
+let search = '';
+const router = { Link: 'a', useLocation: () => ({ search }) };
 
 let sound;
 const played = [];
@@ -75,7 +79,7 @@ function load(file) {
     });
     const exports = {};
     modules.set(path, exports);
-    const packages = { react, 'react/jsx-runtime': jsx, 'lucide-react': new Proxy({}, { get: () => 'svg' }) };
+    const packages = { react, 'react-router-dom': router, 'react/jsx-runtime': jsx, 'lucide-react': new Proxy({}, { get: () => 'svg' }) };
     new Function('require', 'exports', outputText)((name) => packages[name] ?? load(resolve(dirname(path), name)), exports);
   }
   return modules.get(path);
@@ -88,6 +92,8 @@ const { SoundTest } = load(join(SRC, 'system/SoundTest'));
 const { SpecSheet } = load(join(SRC, 'system/SpecSheet'));
 const { SoundMatrix } = load(join(SRC, 'system/SoundMatrix'));
 const { RequestBuilder } = load(join(SRC, 'components/RequestBuilder'));
+const { importRecording, nearest } = load(join(SRC, 'lib/recording'));
+const { CommissionsPage } = load(join(SRC, 'pages/CommissionsPage'));
 const [bauer, azoth, dev] = builds;
 
 let keydown;
@@ -98,7 +104,7 @@ beforeEach(() => {
   globalThis.window = {
     innerHeight: 800,
     matchMedia: () => ({ matches: true }),
-    addEventListener: (_, listener) => keydown.add(listener),
+    addEventListener: (_, listener, first) => { keydown = new Set(first ? [listener, ...keydown] : [...keydown, listener]); },
     removeEventListener: (_, listener) => keydown.delete(listener),
   };
   globalThis.Element = globalThis.HTMLElement = class {
@@ -150,14 +156,14 @@ function mount(root) {
       render();
     },
     key(key, details = {}) {
-      let prevented = false;
-      const event = { key, code: key === ' ' ? 'Space' : key, timeStamp: performance.now(), preventDefault: () => { prevented = true; }, ...details };
+      const event = { key, code: key === ' ' ? 'Space' : key, timeStamp: performance.now(), defaultPrevented: false, preventDefault: () => { event.defaultPrevented = true; }, ...details };
       for (const listener of [...keydown]) listener(event);
       render();
-      return prevented;
+      return event.defaultPrevented;
     },
     /** Renders state that changed after an await. */
     refresh: render,
+    unmount() { for (const list of hooks.values()) for (const hook of list) hook.cleanup?.(); },
     /** Shows another page without losing the chosen boards. */
     show(next) { root = next; render(); },
   };
@@ -472,4 +478,333 @@ test('a blocked copy says so', async () => {
     view.refresh();
     assert.ok(view.all('p').some((line) => line.startsWith("couldn't copy")));
   }
+});
+
+// The browser's decoder, for WAV only: it rejects anything else, and resamples to the rate it is asked for.
+globalThis.OfflineAudioContext = class {
+  constructor(channels, length, rate) { this.rate = rate; }
+  async decodeAudioData(bytes) {
+    const view = new DataView(bytes);
+    if (bytes.byteLength < 44 || view.getUint32(0) !== 0x52494646) throw new Error('EncodingError');
+    const [count, rate] = [view.getUint16(22, true), view.getUint32(24, true)];
+    const frames = (bytes.byteLength - 44) / 2 / count;
+    const channels = Array.from({ length: count }, (_, c) => (
+      resample(Float32Array.from({ length: frames }, (_, i) => view.getInt16(44 + 2 * (i * count + c), true) / 32768), rate, this.rate)
+    ));
+    return { numberOfChannels: count, length: channels[0].length, getChannelData: (c) => channels[c] };
+  }
+};
+function resample(samples, from, to) {
+  if (from === to) return samples;
+  const cutoff = Math.min(1, to / from);
+  return Float32Array.from({ length: Math.floor(samples.length * to / from) }, (_, i) => {
+    const at = i * from / to;
+    let sum = 0;
+    for (let n = Math.max(0, Math.ceil(at - 32)); n < Math.min(samples.length, at + 32); n++) {
+      const x = (n - at) * cutoff;
+      sum += samples[n] * cutoff * (x ? Math.sin(Math.PI * x) / (Math.PI * x) : 1) * Math.cos(Math.PI * (n - at) / 64) ** 2;
+    }
+    return sum;
+  });
+}
+function wav(channels, rate = SAMPLE_RATE, name = 'typing.wav') {
+  const frames = channels[0].length;
+  const view = new DataView(new ArrayBuffer(44 + frames * channels.length * 2));
+  view.setUint32(0, 0x52494646);
+  view.setUint16(22, channels.length, true);
+  view.setUint32(24, rate, true);
+  channels.forEach((samples, c) => samples.forEach((sample, i) => view.setInt16(44 + 2 * (i * channels.length + c), sample * 32767, true)));
+  return new File([view], name, { type: 'audio/wav' });
+}
+/** Silence with samples laid in at the given times, in ms. */
+function clip(length, ...parts) {
+  const samples = new Float32Array(length * SAMPLE_RATE / 1000);
+  for (const [at, part, level = 1] of parts) part.forEach((sample, i) => { samples[at * SAMPLE_RATE / 1000 + i] += level * sample; });
+  return samples;
+}
+const near = (a, b, within, what) => assert.ok(Math.abs(a - b) <= within, `${what}: ${a} is not within ${within} of ${b}`);
+
+test('a recorded key measures the same as the key itself, on every board', async () => {
+  for (const build of builds) {
+    for (const key of ['a', 'k', 'enter', ' ']) {
+      const samples = synthesizeKey(build.sound, key);
+      const { strikes, chosen } = await importRecording(wav([clip(800, [310, samples, 0.5])]));
+      assert.equal(strikes.length, 1);
+      assert.equal(strikes[chosen].length, samples.length);
+      const [recorded, played] = [readKey(strikes[chosen]), readKey(samples)];
+      near(recorded.pitchHz, played.pitchHz, played.pitchHz * 0.01, `${build.title} ${key} pitch`);
+      near(recorded.decayMs, played.decayMs, 0.5, `${build.title} ${key} decay`);
+      near(recorded.peakMs, played.peakMs, 1.1, `${build.title} ${key} peak`);
+    }
+  }
+});
+
+test('a recording keeps its pitch from any sample rate, in mono or stereo', async () => {
+  const strike = (rate, hz) => Float32Array.from({ length: rate * 0.6 }, (_, i) => {
+    const t = i / rate - 0.2;
+    return t < 0 ? 0 : 0.5 * Math.exp(-t / 0.01) * Math.sin(2 * Math.PI * hz * t);
+  });
+  for (const hz of [180, 440, 2600]) {
+    const expected = readKey(strike(SAMPLE_RATE, hz).slice(SAMPLE_RATE * 0.2, SAMPLE_RATE * 0.32));
+    for (const rate of [16000, 44100, 48000, 96000]) {
+      const left = strike(rate, hz);
+      for (const channels of [[left], [left, left.map((sample) => sample / 2)]]) {
+        const { strikes } = await importRecording(wav(channels, rate));
+        const reading = readKey(strikes[0]);
+        near(reading.pitchHz, expected.pitchHz, hz * 0.01, `${hz} Hz at ${rate}`);
+        near(reading.decayMs, expected.decayMs, 1, `${hz} Hz decay at ${rate}`);
+      }
+    }
+  }
+});
+
+test('a clip of several keys is cut into each one, starting from the strongest', async () => {
+  const keys = [['a', 0.4], [' ', 0.9], ['enter', 0.6], ['k', 0.35]];
+  const typed = clip(2200, ...keys.map(([key, level], i) => [150 + i * 450, synthesizeKey(bauer.sound, key), level]));
+  const { strikes, chosen } = await importRecording(wav([typed]));
+  assert.equal(strikes.length, 4);
+  assert.equal(chosen, 1);
+  strikes.forEach((strike, i) => near(readKey(strike).pitchHz, readKey(synthesizeKey(bauer.sound, keys[i][0])).pitchHz, 4, keys[i][0]));
+});
+
+test('a clean key is picked over a louder one with another key on top of it', async () => {
+  const key = synthesizeKey(azoth.sound, 'a');
+  const { strikes, chosen } = await importRecording(wav([clip(1500, [200, key, 1], [270, key, 0.9], [900, key, 0.8])]));
+  assert.equal(chosen, strikes.length - 1);
+});
+
+test('a tap trimmed right to its edges still counts', async () => {
+  const { strikes } = await importRecording(wav([synthesizeKey(dev.sound, 'a').slice(0, SAMPLE_RATE * 0.05)]));
+  assert.equal(strikes.length, 1);
+  near(readKey(strikes[0]).pitchHz, readKey(synthesizeKey(dev.sound, 'a')).pitchHz, 12, 'pitch');
+});
+
+test('a file with no key in it is turned away with the reason', async () => {
+  let seed = 7;
+  const hiss = Float32Array.from({ length: SAMPLE_RATE }, () => { seed = (seed * 16807) % 2147483647; return 0.2 * (seed / 1073741824 - 1); });
+  const hum = Float32Array.from({ length: SAMPLE_RATE }, (_, i) => 0.3 * Math.sin(2 * Math.PI * 120 * i / SAMPLE_RATE));
+  assert.equal(await importRecording(new File([], 'empty.wav')), 'not audio');
+  assert.equal(await importRecording(new File(['not a sound'], 'notes.mp3')), 'not audio');
+  assert.equal(await importRecording(wav([new Float32Array(SAMPLE_RATE)])), 'no keys');
+  assert.equal(await importRecording(wav([hiss])), 'no keys');
+  assert.equal(await importRecording(wav([hum])), 'no keys');
+});
+
+test('a huge file is turned away unread, and only the start of a long one is used', async () => {
+  const huge = { size: 50_000_000, name: 'album.wav', arrayBuffer: () => assert.fail('read a file that is too big') };
+  assert.equal(await importRecording(huge), 'too big');
+  const key = synthesizeKey(bauer.sound, 'a');
+  const long = await importRecording(wav([clip(30_000, [500, key], [25_000, key])]));
+  assert.equal(long.strikes.length, 1);
+  assert.equal(long.trimmed, true);
+  assert.equal((await importRecording(wav([clip(3000, [500, key])]))).trimmed, false);
+});
+
+test('the closest board to a recording of a board is that board', async () => {
+  const boards = builds.map((build) => ({ build, reading: readKey(synthesizeKey(build.sound, 'a')) }));
+  for (const build of builds) {
+    const { strikes } = await importRecording(wav([clip(500, [100, synthesizeKey(build.sound, 'h'), 0.3])]));
+    const order = nearest(readKey(strikes[0]), boards);
+    assert.equal(order[0].build, build);
+    assert.equal(new Set(order).size, builds.length);
+  }
+});
+
+const add = async (view, file) => {
+  view.nodes('input').find((node) => node.props.type === 'file').props.onChange({ target: { files: [file], value: file.name } });
+  view.refresh();
+  await settle(view);
+};
+const settle = async (view) => { await new Promise((done) => setTimeout(done, 20)); view.refresh(); };
+const twoKeys = () => wav([clip(1200, [100, synthesizeKey(azoth.sound, 'a'), 0.5], [700, synthesizeKey(dev.sound, 'a'), 0.9])]);
+const rowNames = (view) => view.all('tr').slice(1).map((row) => ['your board', ...builds.map((build) => build.title)].findLast((title) => row.includes(title)));
+
+test('a recording joins the table, plays, and is drawn over its closest board', async () => {
+  const view = mount(matrix());
+  const before = rowNames(view);
+  assert.ok(!before.includes('your board'));
+  await add(view, twoKeys());
+  assert.equal(heard().length, 1);
+  const pitches = () => view.all('tr').slice(1).map((row) => Number(row.match(/(\d+) Hz/)[1]));
+  assert.equal(rowNames(view).length, 7);
+  assert.deepEqual(pitches(), pitches().toSorted((a, b) => a - b));
+  view.act('sort by pitch', 'onClick');
+  assert.deepEqual(pitches(), pitches().toSorted((a, b) => b - a));
+  assert.ok(view.find('your board over Azoth Dev, from 100 Hz to 8 kHz'));
+  assert.deepEqual(view.all('figcaption'), ['your board measures the same as Azoth Dev.']);
+
+  view.act('hear your board', 'onClick');
+  const [strike] = played.splice(0);
+  near(readKey(strike).pitchHz, readKey(synthesizeKey(dev.sound, 'a')).pitchHz, 5, 'the strike played');
+  view.act('hear Azoth GMK', 'onClick');
+  assert.deepEqual(heard(), ['Azoth GMK: a']);
+  assert.ok(view.find('Azoth GMK over your board, from 100 Hz to 8 kHz'));
+  assert.match(view.all('figcaption')[0], /^Azoth GMK is \d+\u00a0Hz higher and fades \d+\u00a0ms later than your board\.$/);
+  view.act('a, your board', 'onChange');
+  assert.ok(view.find('your board over Azoth GMK, from 100 Hz to 8 kHz'));
+
+  view.act('remove', 'onClick');
+  view.act('sort by pitch', 'onClick');
+  assert.deepEqual(rowNames(view), before);
+  assert.equal(view.find('hear your board'), undefined);
+});
+
+test('stepping through a recording measures and plays each key, and goes round', async () => {
+  const view = mount(matrix());
+  await add(view, twoKeys());
+  heard();
+  const pitch = () => view.all('tr').find((row) => row.includes('your board')).match(/(\d+) Hz/)[1];
+  const second = pitch();
+  assert.ok(view.all('span').includes('key 2 of 2'));
+  view.act('previous key', 'onClick');
+  assert.ok(view.all('span').includes('key 1 of 2'));
+  assert.notEqual(pitch(), second);
+  assert.equal(played.length, 1);
+  near(readKey(played[0]).pitchHz, readKey(synthesizeKey(azoth.sound, 'a')).pitchHz, 5, 'the key played');
+  view.act('previous key', 'onClick');
+  assert.equal(pitch(), second);
+});
+
+test('typing plays the recorded key while your board is the live one', async () => {
+  const view = mount(matrix());
+  await add(view, twoKeys());
+  const [strike] = played.splice(0);
+  view.key('k');
+  assert.deepEqual(played.splice(0), [strike]);
+  view.act('b, Azoth Dev', 'onChange');
+  view.key('k');
+  assert.deepEqual(heard(), ['Azoth Dev: k', 'Azoth Dev: k']);
+});
+
+test('muted, adding and stepping through a recording plays nothing', async () => {
+  sound = { on: false };
+  const view = mount(matrix());
+  await add(view, twoKeys());
+  view.act('previous key', 'onClick');
+  assert.deepEqual(played, []);
+  assert.equal(sound.on, false);
+});
+
+test('a recording can be dropped on the panel, and a bad one says why without losing the last', async () => {
+  const view = mount(matrix());
+  const panel = view.nodes('div').find((node) => node.props.onDrop);
+  let prevented = 0;
+  const drop = async (file) => {
+    panel.props.onDrop({ preventDefault: () => { prevented++; }, dataTransfer: { files: [file] } });
+    view.refresh();
+    await settle(view);
+  };
+  const status = () => view.nodes('div').find((node) => node.props.role === 'status').props.children;
+  await drop(new File(['nope'], 'nope.mp3'));
+  assert.equal(prevented, 1);
+  assert.match(JSON.stringify(status()), /didn't open as audio/);
+  assert.equal(rowNames(view).length, 6);
+  await drop(twoKeys());
+  assert.equal(rowNames(view).length, 7);
+  assert.doesNotMatch(JSON.stringify(status()), /didn't open as audio/);
+  await drop(wav([new Float32Array(SAMPLE_RATE)]));
+  assert.match(JSON.stringify(status()), /couldn't find a key press/);
+  assert.equal(rowNames(view).length, 7);
+});
+
+/** A microphone that hears `file`. Returns what the page asked it for, and whether it's still on. */
+function microphone(file) {
+  const mic = { on: false };
+  const track = { stop() { if (mic.on) { mic.on = false; mic.recorder?.ondataavailable?.({ data: file }); } } };
+  globalThis.MediaRecorder = class { constructor() { mic.recorder = this; } start() {} };
+  const getUserMedia = async (asked) => { Object.assign(mic, { on: true, asked }); return { getTracks: () => [track] }; };
+  Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: file && { getUserMedia } }, configurable: true });
+  return mic;
+}
+
+test('removing a recording also drops a file that is still opening', async () => {
+  const view = mount(matrix());
+  await add(view, twoKeys());
+  view.nodes('div').find((node) => node.props.onDrop).props.onDrop({ preventDefault() {}, dataTransfer: { files: [twoKeys()] } });
+  view.refresh();
+  view.act('remove', 'onClick');
+  await settle(view);
+  assert.equal(rowNames(view).length, 6);
+});
+
+test('recording listens for five seconds, keeps typing off the page, and turns the microphone off', async (t) => {
+  const mic = microphone(twoKeys());
+  const view = mount(matrix());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const wait = async () => { await new Promise(setImmediate); view.refresh(); };
+  view.act('record', 'onClick');
+  await wait();
+  assert.equal(mic.on, true);
+  // The cleanup meant for calls would remove the sound of the keys.
+  assert.deepEqual(mic.asked, { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  assert.equal(view.key('k'), true);
+  assert.equal(view.key(' '), true);
+  assert.equal(view.key('r', { ctrlKey: true }), false);
+  assert.deepEqual(played, []);
+  for (let second = 0; second < 5; second++) {
+    assert.equal(mic.on, true);
+    t.mock.timers.tick(1000);
+    await wait();
+  }
+  assert.equal(mic.on, false);
+  t.mock.timers.reset();
+  await settle(view);
+  assert.equal(rowNames(view).length, 7);
+  played.length = 0;
+  view.key('k');
+  assert.equal(played.length, 1);
+});
+
+test('cancelling a recording, or leaving the page, turns the microphone off and keeps nothing', async () => {
+  const mic = microphone(twoKeys());
+  const view = mount(matrix());
+  view.act('record', 'onClick');
+  await settle(view);
+  view.act('cancel', 'onClick');
+  await settle(view);
+  assert.equal(mic.on, false);
+  assert.equal(rowNames(view).length, 6);
+
+  view.act('record', 'onClick');
+  await settle(view);
+  assert.equal(mic.on, true);
+  view.unmount();
+  assert.equal(mic.on, false);
+
+  // Allowed only after the visitor had already left.
+  const late = mount(matrix());
+  late.act('record', 'onClick');
+  late.unmount();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(mic.on, false);
+});
+
+test('a microphone that is missing or refused says so', async () => {
+  microphone();
+  const view = mount(matrix());
+  view.act('record', 'onClick');
+  await settle(view);
+  assert.ok(view.all('p').some((line) => line.startsWith("couldn't use a microphone")));
+  assert.ok(view.find('record'));
+});
+
+test('a recording links to a request for the nearest sound there is to ask for', async () => {
+  const link = (view) => view.nodes('a').map((node) => node.props.to).filter(Boolean);
+  const view = mount(matrix());
+  assert.deepEqual(link(view), []);
+  for (const [name, build] of REFERENCES) {
+    await add(view, wav([clip(500, [100, synthesizeKey(build.sound, 'a')])]));
+    assert.ok(view.find(`your board over ${build.title}, from 100 Hz to 8 kHz`));
+    assert.deepEqual(link(view), [`/commissions?sound=${name}`]);
+  }
+});
+
+test('the commissions page starts with the sound in its address, and ignores any other', () => {
+  const picked = (query) => {
+    search = query;
+    const view = mount(jsx.jsx(CommissionsPage, {}));
+    return view.all('dd').find((value) => value.includes('like your')) ?? view.nodes('button').filter((node) => node.props['aria-pressed']).length;
+  };
+  for (const [name, build] of REFERENCES) assert.equal(picked(`?sound=${name}`), `${name}, like your ${build.title}`);
+  for (const query of ['', '?sound=', '?sound=creamy', '?sound=Thocky', '?sound=not%20sure', '?sound=constructor', '?size=65%25']) assert.equal(picked(query), 0, query);
 });

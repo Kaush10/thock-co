@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import type { Build, SoundProfile } from '../data/builds';
-import { HIGH_HZ, LOW_HZ, readKey, synthesizeKey, type KeyReading } from '../lib/acoustics';
+import type { Build } from '../data/builds';
+import { HIGH_HZ, keySamples, LOW_HZ, readKey, type KeyReading, type KeySound, type RecordedKey } from '../lib/acoustics';
 import { DotGrid, DotWave } from './DotMatrix';
 import { computeWaveformPeaks } from './useWaveform';
 
@@ -14,7 +14,7 @@ export const hz = (value: number) => `${toTen(value)} Hz`;
 
 /** What one key sounds like on a board: its waveform, its tones from low to high, and the figures. */
 export function SoundReading({ sound, keyId, lit, columns, inputId }: {
-  sound: SoundProfile;
+  sound: KeySound;
   keyId: string;
   lit: boolean;
   columns: number;
@@ -22,7 +22,7 @@ export function SoundReading({ sound, keyId, lit, columns, inputId }: {
   inputId?: string;
 }) {
   const { wave, bands, reading } = useMemo(() => {
-    const samples = synthesizeKey(sound, keyId);
+    const samples = keySamples(sound, keyId);
     const reading = readKey(samples);
     return { wave: computeWaveformPeaks(samples, columns), bands: computeWaveformPeaks(reading.spectrum, columns), reading };
   }, [sound, keyId, columns]);
@@ -51,8 +51,11 @@ export function SoundReading({ sound, keyId, lit, columns, inputId }: {
   );
 }
 
+/** One of the builds, or the visitor's own board. */
+export type Playable = Build | { title: string; sound: RecordedKey };
+
 export interface MeasuredBuild {
-  build: Build;
+  build: Playable;
   reading: KeyReading;
 }
 

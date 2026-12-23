@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Volume2, VolumeX } from 'lucide-react';
 import { builds, type Build } from '../data/builds';
-import { SAMPLE_RATE, synthesizeKey } from '../lib/acoustics';
+import { keySamples, SAMPLE_RATE } from '../lib/acoustics';
 import { playKey, setAmbientOn, useAmbient } from '../lib/ambient';
+import type { Recording } from '../lib/recording';
 import { Keycap } from './Keycap';
 import { Panel } from './Panel';
-import { SoundReading } from './SoundReading';
+import { SoundReading, type Playable } from './SoundReading';
 
 // Keep the same boards when moving between a build and the home keyboard.
 const Board = createContext<{
@@ -14,17 +15,23 @@ const Board = createContext<{
   /** The board it's being compared with, if any. */
   rival: Build | null;
   setRival: (build: Build | null) => void;
-}>({ board: builds[0], select: () => {}, rival: null, setRival: () => {} });
+  /** The visitor's own board, until they remove it or reload. */
+  recording: Recording | null;
+  setRecording: (recording: Recording | null) => void;
+}>({ board: builds[0], select: () => {}, rival: null, setRival: () => {}, recording: null, setRecording: () => {} });
 
 export function useBoard() {
   const { board, select } = useContext(Board);
   return [board, select] as const;
 }
 
+export const useBoards = () => useContext(Board);
+
 export function BoardProvider({ children }: { children: React.ReactNode }) {
   const [board, select] = useState(builds[0]);
   const [rival, setRival] = useState<Build | null>(null);
-  return <Board.Provider value={{ board, select, rival, setRival }}>{children}</Board.Provider>;
+  const [recording, setRecording] = useState<Recording | null>(null);
+  return <Board.Provider value={{ board, select, rival, setRival, recording, setRecording }}>{children}</Board.Provider>;
 }
 
 /** A board is never compared with itself: opening the rival's own page moves on to the next board. */
@@ -35,7 +42,7 @@ export function rivalFor(board: Build, rival: Build | null) {
 function BoardPick({ label, board, except, onPick, children }: {
   label: string;
   board: Build;
-  except: Build | null;
+  except: Playable | null;
   onPick: (build: Build) => void;
   children: React.ReactNode;
 }) {
@@ -66,31 +73,32 @@ function BoardPick({ label, board, except, onPick, children }: {
   );
 }
 
-/** `fixed` keeps board a on one build. `paired` always compares two. */
-export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean } = {}) {
+/** `fixed` keeps board a on one build. `paired` always compares two. `yours` puts the visitor's board in place of a. */
+export function useKeySound({ fixed, paired, yours }: { fixed?: Build; paired?: boolean; yours?: Playable | null } = {}) {
   const { board: selected, select, rival, setRival } = useContext(Board);
-  const a = fixed ?? selected;
-  const b = rivalFor(a, rival ?? (paired ? a : null));
+  const build = fixed ?? selected;
+  const a: Playable = yours ?? build;
+  const b = yours ? rival ?? build : rivalFor(build, rival ?? (paired ? build : null));
   const [side, setSide] = useState<'a' | 'b'>('a');
   const { on } = useAmbient();
   const id = useId();
   const lastKey = useRef('a');
   useEffect(() => { if (fixed) select(fixed); }, [fixed, select]);
 
-  const play = (build: Build) => {
-    if (on) playKey(synthesizeKey(build.sound, lastKey.current), SAMPLE_RATE);
+  const play = (board: Playable) => {
+    if (on) playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE);
   };
   // Switching repeats the last key, so the board is the only thing that changes.
-  const listen = (to: 'a' | 'b', build: Build) => {
+  const listen = (to: 'a' | 'b', board: Playable) => {
     setSide(to);
-    play(build);
+    play(board);
   };
   /** Plays a board from anywhere. Asking to hear one turns the sound on. */
-  const hear = (build: Build) => {
+  const hear = (board: Playable) => {
     setAmbientOn(true, false);
-    if (build !== a) setRival(build);
-    setSide(build === a ? 'a' : 'b');
-    playKey(synthesizeKey(build.sound, lastKey.current), SAMPLE_RATE);
+    if ('slug' in board && board !== a) setRival(board);
+    setSide(board === a ? 'a' : 'b');
+    playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE);
   };
 
   const live = side === 'b' && b ? b : a;
@@ -98,13 +106,13 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
   const strike = useCallback((key: string, at = performance.now()) => {
     lastKey.current = key;
     if (!on) return undefined;
-    const output = playKey(synthesizeKey(live.sound, key), SAMPLE_RATE);
+    const output = playKey(keySamples(live.sound, key), SAMPLE_RATE);
     return output === undefined ? undefined : performance.now() - at + output;
   }, [live, on]);
 
-  const tone = (build: Build, note = '') => <p className="t-caption" aria-live="polite">{build.sound.tone}{note}</p>;
+  const tone = (board: Playable, note = '') => <p className="t-caption" aria-live="polite">{board.sound.tone}{note}</p>;
   const lanes = [
-    { side: 'a' as const, build: a, except: b, pick: fixed ? null : select },
+    fixed || yours ? { side: 'a' as const, build: a, pick: null } : { side: 'a' as const, build, except: b, pick: select },
     ...(b ? [{ side: 'b' as const, build: b, except: a, pick: setRival }] : []),
   ];
 
@@ -113,10 +121,10 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
       {fixed || b ? (
         <div>
           {fixed && <h2 className="t-body">sound test</h2>}
-          {b ? <p className="t-caption">synthesized</p> : tone(a, ' · synthesized')}
+          {b ? <p className="t-caption">{yours ? 'mine are synthesized' : 'synthesized'}</p> : tone(a, ' · synthesized')}
         </div>
       ) : (
-        <BoardPick label="keyboard sound profile" board={a} except={null} onPick={(next) => { select(next); play(next); }}>
+        <BoardPick label="keyboard sound profile" board={build} except={null} onPick={(next) => { select(next); play(next); }}>
           {tone(a, ' · synthesized')}
         </BoardPick>
       )}
@@ -131,7 +139,7 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
                 setRival(null);
                 setSide('a');
               } else {
-                const next = rivalFor(a, a)!;
+                const next = rivalFor(build, build)!;
                 setRival(next);
                 listen('b', next);
               }
@@ -146,7 +154,7 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
           onClick={(event) => {
             if (event.detail) event.currentTarget.blur();
             setAmbientOn(!on, false);
-            if (!on) playKey(synthesizeKey(live.sound, 'a'), SAMPLE_RATE);
+            if (!on) playKey(keySamples(live.sound, 'a'), SAMPLE_RATE);
           }}
         >
           {on ? <Volume2 size={17} className="text-signal" /> : <VolumeX size={17} />}
@@ -176,7 +184,7 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
                   label={`board ${lane.side}`}
                   board={lane.build}
                   except={lane.except}
-                  onPick={(next) => { lane.pick!(next); listen(lane.side, next); }}
+                  onPick={(next) => { lane.pick(next); listen(lane.side, next); }}
                 >
                   {tone(lane.build)}
                 </BoardPick>
@@ -187,7 +195,7 @@ export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean
       )}
     </div>
   );
-  return { controls, strike, hear, on, lanes: lanes.map((lane) => ({ build: lane.build, live: lane.build === live, inputId: `${id}-${lane.side}` })) };
+  return { controls, strike, hear, listen, on, lanes: lanes.map((lane) => ({ build: lane.build, live: lane.build === live, inputId: `${id}-${lane.side}` })) };
 }
 
 /** Plays what's typed while `area` is on screen. Space scrolls the page unless `takeSpace` is set. */
@@ -234,7 +242,7 @@ const KEY_NAMES: Record<string, string> = { ' ': 'space', backspace: '⌫' };
 
 /** A sound test you type on: its boards, the last key pressed, and a row with one of each kind of key. */
 export function useSampler(options?: Parameters<typeof useKeySound>[0]) {
-  const { strike, hear, on, ...boards } = useKeySound(options);
+  const { strike, hear, listen, on, ...boards } = useKeySound(options);
   const [typed, setTyped] = useState<Typed>({ key: 'a', down: false, run: [] });
   const row = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -277,7 +285,13 @@ export function useSampler(options?: Parameters<typeof useKeySound>[0]) {
       </dl>
     </>
   );
-  return { ...boards, keys, typed, hear: (build: Build) => { hear(build); flash(); } };
+  return {
+    ...boards,
+    keys,
+    typed,
+    hear: (board: Playable) => { hear(board); flash(); },
+    listen: (...to: Parameters<typeof listen>) => { listen(...to); flash(); },
+  };
 }
 
 export function KeySampler({ build }: { build?: Build }) {

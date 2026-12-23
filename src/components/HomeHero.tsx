@@ -1,21 +1,46 @@
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, AudioLines } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { builds } from '../data/builds';
+import { builds, type Build } from '../data/builds';
 import { photoProps } from '../lib/photo';
 import { useBoard } from '../system/KeySampler';
 
 export function HomeHero() {
   const [build, select] = useBoard();
   const index = builds.indexOf(build);
-  const move = (step: number) => select(builds[(index + builds.length + step) % builds.length]);
+  const at = (step: number) => builds[(index + builds.length + step) % builds.length];
+
+  // Stacked photos all count as on screen, so loading="lazy" would fetch every one.
+  // Render a photo only once it's wanted, and keep the last one up until the next can be drawn.
+  const [wanted, setWanted] = useState([build]);
+  const [shown, setShown] = useState(build);
+  const photo = useRef<HTMLImageElement>(null);
+  const preload = (b: Build) => setWanted((list) => (list.includes(b) ? list : [...list, b]));
+
+  useEffect(() => {
+    let current = true;
+    const show = () => { if (current) setShown(build); };
+    preload(build);
+    photo.current!.decode().then(show, show);
+    return () => { current = false; };
+  }, [build]);
+
+  const warm = (b: Build) => ({ onPointerEnter: () => preload(b), onFocus: () => preload(b) });
+  const move = (step: 1 | -1) => ({
+    ...warm(at(step)),
+    onClick: () => {
+      select(at(step));
+      preload(at(step * 2));
+    },
+  });
 
   return (
     <section className="hero">
       <Link to={`/builds/${build.slug}`} aria-label={`see ${build.title}`} className="hero-photo">
-        {builds.map((b) => (
+        {builds.filter((b) => b === build || wanted.includes(b)).map((b) => (
           <img key={b.slug} {...photoProps(b.feature ?? b.image, '(min-width: 768px) max(64vw, min(125vh, 74rem)), 100vw')}
-            loading={b === build ? 'eager' : 'lazy'}
-            alt="" className={b === build ? 'opacity-100' : 'opacity-0'} />
+            ref={b === build ? photo : undefined}
+            alt="" className={b === shown ? 'opacity-100' : 'opacity-0'} />
         ))}
       </Link>
       <div className="hero-inner frame">
@@ -40,14 +65,14 @@ export function HomeHero() {
           <div className="flex items-center gap-2.5">
             <div className="mr-6 hidden gap-1 sm:flex">
               {builds.map((b) => (
-                <button type="button" key={b.slug} onClick={() => select(b)} aria-label={`show ${b.title}`}
+                <button type="button" key={b.slug} onClick={() => select(b)} {...warm(b)} aria-label={`show ${b.title}`}
                   aria-pressed={b === build} className="group grid h-11 w-11 items-center">
                   <span className="h-0.5 bg-white/30 transition-colors group-hover:bg-white group-aria-pressed:bg-signal" />
                 </button>
               ))}
             </div>
-            <button type="button" className="round" aria-label="previous build" onClick={() => move(-1)}><ArrowLeft size={19} /></button>
-            <button type="button" className="round" aria-label="next build" onClick={() => move(1)}><ArrowRight size={19} /></button>
+            <button type="button" className="round" aria-label="previous build" {...move(-1)}><ArrowLeft size={19} /></button>
+            <button type="button" className="round" aria-label="next build" {...move(1)}><ArrowRight size={19} /></button>
           </div>
         </div>
       </div>

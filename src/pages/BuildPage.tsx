@@ -127,7 +127,7 @@ export const BuildPage: React.FC = () => {
           <div className="relative overflow-hidden rounded-stage bg-surface">
             {activePhoto && (
               <img
-                {...photoProps(activePhoto, '(min-width: 1024px) 55vw, 100vw')}
+                {...photoProps(activePhoto, '(min-width: 1352px) 780px, (min-width: 1024px) 58vw, (min-width: 768px) 75vw, 100vw')}
                 alt={`${build.title}, photo ${photo + 1} of ${photos.length}`}
                 className="aspect-[4/3] w-full object-cover md:aspect-square lg:aspect-[6/5]"
               />

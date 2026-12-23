@@ -8,7 +8,7 @@ const desktop = mediaQuery('(min-width: 1024px)');
 const GlobeBanner = lazy(() => import('../components/GlobeBanner'));
 
 const STEPS = [
-  { title: "tell me what you're after", body: 'press a few keys, add anything else, and send it.' },
+  { title: "tell me what you're after", body: 'press a few keys, hear the sounds, add anything else, and send it.' },
   { title: 'we talk it through', body: "if it's one i'd want to build, we work out parts, mods and timing." },
   { title: 'i quote it, then build it', body: 'a price before anything is ordered, and a sound test when it’s done.' },
 ];

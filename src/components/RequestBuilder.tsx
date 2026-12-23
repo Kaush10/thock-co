@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { narrowScreen, useMediaQuery } from '../hooks/useMediaQuery';
 import { emailDraftUrl, instagramUrl, siteConfig } from '../config/siteConfig';
-import { Keycap, LedText } from '../system';
+import { Keycap, LedText, Ledger } from '../system';
+import { SOUNDS, SoundPicker } from './SoundPicker';
 
 // A commission request, put together by pressing keys. Each group is a row of
-// keycaps where one can be held down; the choices write the message, which
-// goes out as an email (or is copied for a DM).
+// keycaps where one can be held down. The choices fill in a brief, which goes
+// out as an email or is copied for a DM.
 
 const GROUPS = [
   { id: 'need', label: 'what do you need?', options: ['a full build', 'a mod or tune', 'help picking parts'] },
   { id: 'size', label: 'size', options: ['60%', '65%', '75%', 'tkl', 'full size', 'not sure'] },
-  { id: 'sound', label: 'sound', options: ['thocky', 'clacky', 'creamy', 'quiet', 'not sure'] },
+  { id: 'sound', label: 'sound', options: [] }, // SoundPicker has these
   { id: 'parts', label: 'parts', options: ['i have them', 'some of them', 'none yet'] },
 ] as const;
 
@@ -18,16 +19,6 @@ type GroupId = (typeof GROUPS)[number]['id'];
 type Choices = Partial<Record<GroupId, string>>;
 
 const NEED_SHORT: Record<string, string> = { 'a full build': 'build', 'a mod or tune': 'mod', 'help picking parts': 'parts help' };
-const NEED_PHRASE: Record<string, string> = {
-  'a full build': 'a full build',
-  'a mod or tune': 'a mod or tune on my board',
-  'help picking parts': 'help picking parts',
-};
-const PARTS_PHRASE: Record<string, string> = {
-  'i have them': 'i already have the parts.',
-  'some of them': 'i have some of the parts.',
-  'none yet': "i don't have any parts yet.",
-};
 
 const known = (value?: string) => (value && value !== 'not sure' ? value : undefined);
 
@@ -41,14 +32,16 @@ function headline(choices: Choices) {
   return [known(choices.size), known(choices.sound)].filter(Boolean).join(' ') || (choices.need ? NEED_SHORT[choices.need] : '');
 }
 
+/** One line per group: what the spec card shows and the brief says. */
+function specs(choices: Choices): [label: string, value: string | undefined][] {
+  const board = SOUNDS.find((sound) => sound.name === choices.sound)?.board;
+  return GROUPS.map(({ id }) => [id, id === 'sound' && board ? `${choices.sound}, like your ${board.title}` : choices[id]]);
+}
+
 function compose(choices: Choices, notes: string) {
-  const need = choices.need ? NEED_PHRASE[choices.need] : 'a board';
-  const details = [known(choices.size) && `${known(choices.size)} size`, known(choices.sound) && `something ${known(choices.sound)}`]
-    .filter(Boolean)
-    .join(', ');
-  const lines = [`hi kaush,`, '', `i'm after ${need}${details ? `: ${details}` : ''}.${choices.parts ? ` ${PARTS_PHRASE[choices.parts]}` : ''}`];
-  if (notes.trim()) lines.push('', notes.trim());
-  return lines.join('\n');
+  const picked = specs(choices).flatMap(([label, value]) => (value ? [`${label}: ${value}`] : []));
+  const sections = ['hi kaush,', picked.length ? "here's what i'm after:" : "i'm after a board.", picked.join('\n'), notes.trim()];
+  return sections.filter(Boolean).join('\n\n');
 }
 
 export function openDmWithClipboard(
@@ -75,7 +68,7 @@ export function RequestBuilder() {
   const narrow = useMediaQuery(narrowScreen);
   const [choices, setChoices] = useState<Choices>({});
   const [notes, setNotes] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<false | 'done' | 'blocked'>(false);
 
   const subject = summary(choices);
   const led = headline(choices);
@@ -96,22 +89,17 @@ export function RequestBuilder() {
     window.location.href = emailDraftUrl(subject ? `commission request: ${subject}` : 'commission request', message);
   };
 
+  // Browsers leave the clipboard out on pages that aren't served over https.
+  const writeClipboard = navigator.clipboard && ((text: string) => navigator.clipboard.writeText(text));
+  const showCopied = (ok: boolean) => {
+    if (latestMessageRef.current === message) setCopied(ok ? 'done' : 'blocked');
+  };
+  const copyBrief = () => {
+    if (writeClipboard) writeClipboard(message).then(() => showCopied(true), () => showCopied(false));
+    else showCopied(false);
+  };
   const sendDm = () => {
-    const targetMessage = message;
-    const write =
-      typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function'
-        ? (text: string) => navigator.clipboard.writeText(text)
-        : undefined;
-    void openDmWithClipboard(
-      targetMessage,
-      instagramUrl,
-      (url, target, features) => window.open(url, target, features),
-      write,
-    ).then((ok) => {
-      if (latestMessageRef.current === targetMessage) {
-        setCopied(ok);
-      }
-    });
+    void openDmWithClipboard(message, instagramUrl, (url, target, features) => window.open(url, target, features), writeClipboard).then(showCopied);
   };
 
   return (
@@ -131,34 +119,34 @@ export function RequestBuilder() {
           {GROUPS.map((group) => (
             <fieldset key={group.id} className="min-w-0">
               <legend className="t-small mb-2.5 text-ash">{group.label}</legend>
-              <div role="group" aria-label={group.label} className="flex flex-wrap gap-2">
-                {group.options.map((option) => {
-                  const on = choices[group.id] === option;
-                  return (
-                    <Keycap
-                      key={option}
-                      className="min-w-max grow basis-1/4 items-center"
-                      aria-pressed={on}
-                      align="label"
-                      variant={on ? 'signal' : 'dark'}
-                      down={on}
-                      legend={option}
-                      onClick={() => toggle(group.id, option)}
-                    />
-                  );
-                })}
-              </div>
+              {group.id === 'sound' ? <SoundPicker value={choices.sound} onPick={(name) => toggle('sound', name)} /> : (
+                <div role="group" aria-label={group.label} className="flex flex-wrap gap-2">
+                  {group.options.map((option) => {
+                    const on = choices[group.id] === option;
+                    return (
+                      <Keycap
+                        key={option}
+                        className="min-w-max grow basis-1/4 items-center"
+                        aria-pressed={on}
+                        align="label"
+                        variant={on ? 'signal' : 'dark'}
+                        down={on}
+                        legend={option}
+                        onClick={() => toggle(group.id, option)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </fieldset>
           ))}
         </div>
 
-        {/* the message it writes */}
+        {/* the brief it writes */}
         <div className="flex flex-col gap-5 border-t border-line bg-black/40 p-4 md:border-l md:border-t-0 md:p-6">
-          <div>
-            <p className="t-small mb-2 text-ash">your message</p>
-            <p className="t-body whitespace-pre-line text-bone" aria-live="polite">
-              {compose(choices, '')}
-            </p>
+          <div className="rounded-xl border border-line p-4" aria-live="polite">
+            <h3 className="t-small mb-3 text-bone">your brief</h3>
+            <Ledger rows={specs(choices).map(([label, value]) => [label, value ?? '–'])} />
           </div>
 
           <label className="block">
@@ -173,13 +161,16 @@ export function RequestBuilder() {
             />
           </label>
 
-          <div className="mt-auto space-y-3">
+          <div className="space-y-3">
             <div className="flex flex-wrap gap-3">
               <Keycap variant="signal" align="label" legend="send as email" onClick={sendEmail} />
               <Keycap variant="dark" align="label" legend={`dm @${siteConfig.contact.instagram}`} onClick={sendDm} />
+              <Keycap variant="dark" align="label" legend="copy brief" onClick={copyBrief} />
             </div>
             <p className="t-caption" aria-live="polite">
-              {copied ? 'message copied. paste it into the dm.' : 'email opens with this filled in. dm copies it for you.'}
+              {copied === 'done' && 'brief copied. paste it into the dm, or anywhere you like.'}
+              {copied === 'blocked' && "couldn't copy it here. send it as an email instead."}
+              {!copied && 'email opens with this filled in. dm copies it for you.'}
             </p>
           </div>
         </div>

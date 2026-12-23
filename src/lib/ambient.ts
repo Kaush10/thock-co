@@ -47,6 +47,7 @@ const listeners = new Set<() => void>();
 let audio: HTMLAudioElement | null = null;
 let musicOn = false;
 let keys: { context: AudioContext; output: GainNode } | undefined;
+let run: AudioBufferSourceNode | undefined;
 let fadeFrame = 0;
 let playRequestId = 0;
 
@@ -58,9 +59,10 @@ function emit(next: Partial<AmbientState>) {
 
 /**
  * One output for overlapping strikes. Never initialize audio on a muted visit.
+ * `isRun` marks a run of typing, which cuts off the run before it.
  * Returns how long the browser takes to get it to the speakers, in ms.
  */
-export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number) {
+export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, isRun = false) {
   if (!state.on || typeof AudioContext === 'undefined') return;
   if (!keys) {
     try {
@@ -80,6 +82,10 @@ export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number) 
   source.buffer.copyToChannel(samples, 0);
   source.playbackRate.value = 0.99 + Math.random() * 0.02;
   source.connect(output);
+  if (isRun) {
+    run?.stop();
+    run = source;
+  }
   source.start();
   return (context.baseLatency + (context.outputLatency || 0)) * 1000;
 }

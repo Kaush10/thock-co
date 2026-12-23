@@ -66,10 +66,11 @@ function BoardPick({ label, board, except, onPick, children }: {
   );
 }
 
-export function useKeySound(fixed?: Build) {
+/** `fixed` keeps board a on one build. `paired` always compares two. */
+export function useKeySound({ fixed, paired }: { fixed?: Build; paired?: boolean } = {}) {
   const { board: selected, select, rival, setRival } = useContext(Board);
   const a = fixed ?? selected;
-  const b = rivalFor(a, rival);
+  const b = rivalFor(a, rival ?? (paired ? a : null));
   const [side, setSide] = useState<'a' | 'b'>('a');
   const { on } = useAmbient();
   const id = useId();
@@ -83,6 +84,13 @@ export function useKeySound(fixed?: Build) {
   const listen = (to: 'a' | 'b', build: Build) => {
     setSide(to);
     play(build);
+  };
+  /** Plays a board from anywhere. Asking to hear one turns the sound on. */
+  const hear = (build: Build) => {
+    setAmbientOn(true, false);
+    if (build !== a) setRival(build);
+    setSide(build === a ? 'a' : 'b');
+    playKey(synthesizeKey(build.sound, lastKey.current), SAMPLE_RATE);
   };
 
   const live = side === 'b' && b ? b : a;
@@ -113,23 +121,25 @@ export function useKeySound(fixed?: Build) {
         </BoardPick>
       )}
       <div className="flex gap-4">
-        <button
-          type="button"
-          className="t-small min-h-11 text-ash hover:text-bone"
-          onClick={(event) => {
-            if (event.detail) event.currentTarget.blur();
-            if (b) {
-              setRival(null);
-              setSide('a');
-            } else {
-              const next = rivalFor(a, a)!;
-              setRival(next);
-              listen('b', next);
-            }
-          }}
-        >
-          {b ? 'reset' : 'compare'}
-        </button>
+        {!paired && (
+          <button
+            type="button"
+            className="t-small min-h-11 text-ash hover:text-bone"
+            onClick={(event) => {
+              if (event.detail) event.currentTarget.blur();
+              if (b) {
+                setRival(null);
+                setSide('a');
+              } else {
+                const next = rivalFor(a, a)!;
+                setRival(next);
+                listen('b', next);
+              }
+            }}
+          >
+            {b ? 'reset' : 'compare'}
+          </button>
+        )}
         <button
           type="button"
           className="t-small flex min-h-11 items-center gap-2 text-ash hover:text-bone"
@@ -177,25 +187,27 @@ export function useKeySound(fixed?: Build) {
       )}
     </div>
   );
-  return { controls, strike, lanes: lanes.map((lane) => ({ build: lane.build, live: lane.build === live, inputId: `${id}-${lane.side}` })) };
+  return { controls, strike, hear, on, lanes: lanes.map((lane) => ({ build: lane.build, live: lane.build === live, inputId: `${id}-${lane.side}` })) };
 }
 
-export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string, at: number) => void, enabled = true) {
+/** Plays what's typed while `area` is on screen. Space scrolls the page unless `takeSpace` is set. */
+export function useTestKeys(area: React.RefObject<HTMLElement>, hit: (id: string, at: number) => void, enabled = true, takeSpace = false) {
   useEffect(() => {
     if (!enabled) return;
     function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === ' ') return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === ' ' && (!takeSpace || event.shiftKey)) return;
       if (event.key.length !== 1 && !['Shift', 'Enter', 'Backspace'].includes(event.key)) return;
       const target = event.target;
       if (target instanceof Element && target.closest('dialog, input, textarea, select, button, a, [contenteditable], [role="slider"]')) return;
       const rect = area.current!.getBoundingClientRect();
       if (rect.bottom < 100 || rect.top > window.innerHeight - 44) return;
-      hit(event.key.toLowerCase(), event.timeStamp);
+      if (event.key === ' ') event.preventDefault();
+      if (!event.repeat) hit(event.key.toLowerCase(), event.timeStamp);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [area, hit, enabled]);
+  }, [area, hit, enabled, takeSpace]);
 }
 
 const RUN_GAP_MS = 2000;
@@ -211,25 +223,66 @@ export function typingSpeed(run: readonly number[]) {
   return run.length > 4 && span > 0 ? Math.round((run.length - 1) / 5 / (span / 60_000)) : undefined;
 }
 
-export function KeySampler({ build }: { build?: Build }) {
-  const { controls, strike, lanes } = useKeySound(build);
-  const [typed, setTyped] = useState<{ key: string; down: boolean; run: number[]; latency?: number }>({ key: 'a', down: false, run: [] });
+interface Typed {
+  key: string;
+  down: boolean;
+  run: number[];
+  latency?: number;
+}
+
+const KEY_NAMES: Record<string, string> = { ' ': 'space', backspace: '⌫' };
+
+/** A sound test you type on: its boards, the last key pressed, and a row with one of each kind of key. */
+export function useSampler(options?: Parameters<typeof useKeySound>[0]) {
+  const { strike, hear, on, ...boards } = useKeySound(options);
+  const [typed, setTyped] = useState<Typed>({ key: 'a', down: false, run: [] });
   const row = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const flash = useCallback((next = (current: Typed) => current) => {
+    clearTimeout(timer.current);
+    setTyped((current) => ({ ...next(current), down: true }));
+    timer.current = setTimeout(() => setTyped((current) => ({ ...current, down: false })), 170);
+  }, []);
   const hit = useCallback((key: string, at: number) => {
     const latency = strike(key, at);
-    clearTimeout(timer.current);
-    setTyped(({ run }) => ({ key, down: true, run: key === 'shift' ? run : addToRun(run, at), latency }));
-    timer.current = setTimeout(() => setTyped((current) => ({ ...current, down: false })), 170);
-  }, [strike]);
+    flash(({ run, down }) => ({ key, down, latency, run: key === 'shift' ? run : addToRun(run, at) }));
+  }, [flash, strike]);
 
-  useTestKeys(row, hit);
+  useTestKeys(row, hit, true, on);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const comparing = lanes.length > 1;
   const pressed = typed.down ? typed.key : '';
-  const alpha = pressed && ![' ', 'shift', 's', 'enter'].includes(pressed) ? pressed : 'a';
+  const letter = pressed.length === 1 && pressed !== ' ' ? pressed : 'a';
   const wpm = typingSpeed(typed.run);
+  const keys = (
+    <>
+      <div ref={row} className="mt-4 grid grid-cols-[1fr_1.15fr_1.35fr_2fr_1.5fr] gap-1">
+        {[letter, 'backspace', 'shift', ' ', 'enter'].map((id, i) => (
+          <Keycap
+            key={i}
+            variant={id === 'enter' ? 'signal' : id === 'shift' || id === 'backspace' ? 'dark' : 'light'}
+            align="label"
+            legend={KEY_NAMES[id] ?? (id.length === 1 ? id.toUpperCase() : id)}
+            aria-label={id === 'backspace' ? id : undefined}
+            className="touch-manipulation !items-center !px-0"
+            lit={pressed === id}
+            down={pressed === id}
+            onPress={(at) => hit(id, at)}
+          />
+        ))}
+      </div>
+      <dl className="t-caption mt-3 flex justify-between tabular-nums">
+        <div className="flex gap-2"><dt>wpm</dt><dd className="text-bone">{wpm ?? '–'}</dd></div>
+        <div className="flex gap-2"><dt>latency</dt><dd className="text-bone">{typed.latency === undefined ? '–' : `${Math.round(typed.latency)} ms`}</dd></div>
+      </dl>
+    </>
+  );
+  return { ...boards, keys, typed, hear: (build: Build) => { hear(build); flash(); } };
+}
+
+export function KeySampler({ build }: { build?: Build }) {
+  const { controls, keys, typed, lanes } = useSampler({ fixed: build });
+  const comparing = lanes.length > 1;
   return (
     <Panel as="section" className="!pt-4 max-sm:!px-3">
       {controls}
@@ -247,27 +300,7 @@ export function KeySampler({ build }: { build?: Build }) {
           ))}
         </div>
       )}
-      <div ref={row} className="mt-4 grid grid-cols-[1fr_1fr_1.35fr_2fr_1.5fr] gap-1">
-        {[alpha, 's', 'shift', ' ', 'enter'].map((id, i) => (
-          <Keycap
-            key={i}
-            variant={id === 'enter' ? 'signal' : id === 'shift' ? 'dark' : 'light'}
-            align="label"
-            legend={id === 'backspace' ? '⌫' : id === ' ' ? 'space' : id.length === 1 ? id.toUpperCase() : id}
-            className="touch-manipulation !items-center !px-0"
-            lit={pressed === id}
-            down={pressed === id}
-            onClick={(event) => {
-              if (event.detail) event.currentTarget.blur();
-              hit(id, event.timeStamp);
-            }}
-          />
-        ))}
-      </div>
-      <dl className="t-caption mt-3 flex justify-between tabular-nums">
-        <div className="flex gap-2"><dt>wpm</dt><dd className="text-bone">{wpm ?? '–'}</dd></div>
-        <div className="flex gap-2"><dt>latency</dt><dd className="text-bone">{typed.latency === undefined ? '–' : `${Math.round(typed.latency)} ms`}</dd></div>
-      </dl>
+      {keys}
     </Panel>
   );
 }

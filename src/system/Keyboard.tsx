@@ -29,8 +29,8 @@ export const LAYOUT_65: KeySpec[][] = [
 const EMPTY_LIT = new Set<string>();
 
 /**
- * A keyboard in a silver case with pink underglow. `lit` keys glow as if
- * pressed; `live` turns the underglow up (e.g. while someone is typing).
+ * A keyboard in a silver case with pink underglow. `lit` keys go down and
+ * glow; `live` turns the underglow up (e.g. while someone is typing).
  */
 export function Keyboard({
   lit = EMPTY_LIT,
@@ -43,7 +43,7 @@ export function Keyboard({
 }: {
   lit?: Set<string>;
   live?: boolean;
-  /** Called with a key's id when it's clicked or tapped. */
+  /** Called with a key's id as it's pressed or tapped. */
   onKey?: (id: string) => void;
   /** One key unit, e.g. "3.25rem". */
   unit?: string;
@@ -78,10 +78,11 @@ export function Keyboard({
                 variant={key.variant}
                 align={key.align}
                 lit={lit.has(key.id)}
+                down={lit.has(key.id)}
                 disabled={!interactive}
                 tabIndex={interactive ? 0 : -1}
                 aria-label={interactive ? (key.id === ' ' ? 'space' : key.shift ? `${key.legend} ${key.shift}` : key.legend) : undefined}
-                onClick={onKey ? () => onKey(key.id) : undefined}
+                onPress={onKey && (() => onKey(key.id))}
               />
             ))}
           </div>

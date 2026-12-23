@@ -34,7 +34,7 @@ const CASE_H = 0.52;
 const CASE_MARGIN = 0.5; // case wall around the keys
 const BOARD_W = 16;
 const BOARD_D = 5;
-const PRESS_DEPTH = 0.13;
+const PRESS_DEPTH = 0.2; // full travel: 4 mm on a 19 mm pitch
 const LEGEND_PX = 220; // texture pixels per unit
 
 type Ring = [number, number, number][]; // x, y, z
@@ -304,6 +304,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   };
 }
 
+const RELEASES = ['pointerup', 'pointercancel', 'pointerleave'] as const;
 const FOV = 26;
 const ELEVATION = THREE.MathUtils.degToRad(58);
 const BASE_YAW = THREE.MathUtils.degToRad(-2);
@@ -419,14 +420,15 @@ export default function Keyboard3D({
         hovered = null;
         canvas.style.cursor = '';
       };
-      // A browser scroll cancels the touch instead of releasing it. Only commit taps.
-      let tap: { pointerId: number; key: string; x: number; y: number } | undefined;
-      const finishTouch = (event: PointerEvent) => {
-        if (!tap || tap.pointerId !== event.pointerId) return;
-        if (event.type === 'pointerup' && !event.defaultPrevented && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 12) {
-          state.current.onKey?.(tap.key);
+      // The key stays down until it's let go. A mouse types on the way down. A touch types on
+      // release, because a browser scroll cancels the touch instead of releasing it.
+      let held: { pointerId: number; key: string; x: number; y: number } | undefined;
+      const release = (event: PointerEvent) => {
+        if (!held || held.pointerId !== event.pointerId) return;
+        if (event.pointerType === 'touch' && event.type === 'pointerup' && !event.defaultPrevented && Math.hypot(event.clientX - held.x, event.clientY - held.y) < 12) {
+          state.current.onKey?.(held.key);
         }
-        tap = undefined;
+        held = undefined;
       };
       const onDown = (event: PointerEvent) => {
         if (!state.current.onKey || event.defaultPrevented || event.isPrimary === false || event.button !== 0) return;
@@ -435,8 +437,8 @@ export default function Keyboard3D({
         const hit = pick(event.clientX, event.clientY);
         if (hit) {
           event.preventDefault();
-          if (event.pointerType === 'touch') tap = { pointerId: event.pointerId, key: hit.id, x: event.clientX, y: event.clientY };
-          else state.current.onKey(hit.id);
+          held = { pointerId: event.pointerId, key: hit.id, x: event.clientX, y: event.clientY };
+          if (event.pointerType !== 'touch') state.current.onKey(hit.id);
         }
       };
       const onWindowMove = (event: PointerEvent) => {
@@ -447,8 +449,7 @@ export default function Keyboard3D({
       canvas.addEventListener('pointermove', onMove);
       canvas.addEventListener('pointerleave', onLeave);
       canvas.addEventListener('pointerdown', onDown);
-      canvas.addEventListener('pointerup', finishTouch);
-      canvas.addEventListener('pointercancel', finishTouch);
+      for (const type of RELEASES) canvas.addEventListener(type, release);
       if (finePointer && !reduceMotion) window.addEventListener('pointermove', onWindowMove);
 
       // Only draw while the board is on screen and the tab is visible.
@@ -479,8 +480,8 @@ export default function Keyboard3D({
         board.position.y = reduceMotion ? 0 : Math.sin((now / 1000) * ((Math.PI * 2) / 6)) * 0.14;
 
         for (const k of keys) {
-          const down = litKeys.has(k.id) || tap?.key === k.id;
-          k.depth += ((down ? 1 : 0) - k.depth) * ease(down ? 45 : 18);
+          const down = litKeys.has(k.id) || held?.key === k.id;
+          k.depth += ((down ? 1 : 0) - k.depth) * ease(down ? 60 : 26);
           k.glow += ((down ? 1 : k === hovered ? 0.38 : 0) - k.glow) * ease(down ? 40 : 8);
           k.mesh.position.y = PLATE_Y - k.depth * PRESS_DEPTH;
           k.mesh.material.emissiveIntensity = k.glow * 0.85;
@@ -533,8 +534,7 @@ export default function Keyboard3D({
         canvas.removeEventListener('pointermove', onMove);
         canvas.removeEventListener('pointerleave', onLeave);
         canvas.removeEventListener('pointerdown', onDown);
-        canvas.removeEventListener('pointerup', finishTouch);
-        canvas.removeEventListener('pointercancel', finishTouch);
+        for (const type of RELEASES) canvas.removeEventListener(type, release);
         window.removeEventListener('pointermove', onWindowMove);
         dispose();
         renderer.dispose();

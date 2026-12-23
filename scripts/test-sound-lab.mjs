@@ -49,6 +49,8 @@ const react = {
       s.cleanup = effect();
     });
   },
+  useSyncExternalStore: (subscribe, read) => read(),
+  useDeferredValue: (value) => value,
   memo: (component) => component,
   forwardRef: (render) => (props) => render(props, null),
 };
@@ -65,7 +67,7 @@ const ambient = {
 const modules = new Map();
 function load(file) {
   if (file === join(SRC, 'lib/ambient')) return ambient;
-  const path = ['.ts', '.tsx'].map((ext) => file + ext).find(existsSync);
+  const path = ['.ts', '.tsx', '/index.ts'].map((ext) => file + ext).find(existsSync);
   if (!modules.has(path)) {
     const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
       fileName: path,
@@ -80,10 +82,12 @@ function load(file) {
 }
 
 const { builds } = load(join(SRC, 'data/builds'));
-const { readKey, SAMPLE_RATE, synthesizeKey } = load(join(SRC, 'lib/acoustics'));
+const { readKey, SAMPLE_RATE, synthesizeKey, synthesizeRun } = load(join(SRC, 'lib/acoustics'));
 const { addToRun, BoardProvider, KeySampler, typingSpeed } = load(join(SRC, 'system/KeySampler'));
 const { SoundTest } = load(join(SRC, 'system/SoundTest'));
 const { SpecSheet } = load(join(SRC, 'system/SpecSheet'));
+const { SoundMatrix } = load(join(SRC, 'system/SoundMatrix'));
+const { RequestBuilder } = load(join(SRC, 'components/RequestBuilder'));
 const [bauer, azoth, dev] = builds;
 
 let keydown;
@@ -138,6 +142,7 @@ function mount(root) {
   const view = {
     find: (label) => nodes.find((node) => (node.props['aria-label'] ?? (node.type === 'button' && text(node))) === label),
     all: (type) => nodes.filter((node) => node.type === type).map(text),
+    nodes: (type) => nodes.filter((node) => node.type === type),
     act(label, event, details = {}) {
       const node = view.find(label);
       assert.ok(node, `no control called "${label}"`);
@@ -151,6 +156,8 @@ function mount(root) {
       render();
       return prevented;
     },
+    /** Renders state that changed after an await. */
+    refresh: render,
     /** Shows another page without losing the chosen boards. */
     show(next) { root = next; render(); },
   };
@@ -230,17 +237,46 @@ test('the readings follow the key and the board', () => {
   assert.ok(!readings().startsWith(letter));
 });
 
-test('the sampler never takes Space or a key typed into a control', () => {
+test('muted, Space scrolls the page; in a control, keys belong to the control', () => {
+  sound = { on: false };
+  assert.equal(mount(sampler()).key(' '), false);
   for (const on of [true, false]) {
     sound = { on };
+    keydown.clear();
     const view = mount(sampler());
-    assert.equal(view.key(' '), false);
-    for (const tag of ['input', 'textarea', 'select']) {
+    for (const tag of ['input', 'textarea', 'select', 'button', 'a']) {
       assert.equal(view.key(' ', { target: new Element(tag) }), false);
       assert.equal(view.key('k', { target: new Element(tag) }), false);
     }
     assert.deepEqual(played, []);
   }
+});
+
+test('with sound on, Space plays the spacebar once per press, and Shift+Space still scrolls', () => {
+  const view = mount(sampler());
+  assert.equal(view.key(' ', { shiftKey: true }), false);
+  assert.deepEqual(heard(), []);
+  assert.equal(view.key(' '), true);
+  assert.equal(view.key(' ', { repeat: true }), true);
+  assert.deepEqual(heard(), ['Bauer Lite:  ']);
+});
+
+test('a key sounds as the mouse presses it, on a tap, or from the keyboard, and only once', () => {
+  const view = mount(sampler());
+  view.act('space', 'onPointerDown', { pointerType: 'mouse', button: 0 });
+  assert.deepEqual(heard(), ['Bauer Lite:  ']);
+  view.act('space', 'onClick');
+  assert.deepEqual(heard(), []);
+  view.act('enter', 'onPointerDown', { pointerType: 'touch', button: 0 });
+  assert.deepEqual(heard(), []);
+  view.act('enter', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite: enter']);
+  view.act('enter', 'onPointerDown', { pointerType: 'mouse', button: 2 });
+  assert.deepEqual(heard(), []);
+  // Pressed with the mouse and dragged off, then pressed from the keyboard.
+  view.act('space', 'onPointerDown', { pointerType: 'mouse', button: 0 });
+  view.act('space', 'onClick', { detail: 0 });
+  assert.deepEqual(heard(), ['Bauer Lite:  ', 'Bauer Lite:  ']);
 });
 
 test('a recording takes Space only while sound is on and nobody is typing', () => {
@@ -309,4 +345,131 @@ test('the spec sheet lists the parts it is given and invents none', () => {
   assert.deepEqual(rows({ ...bauer, parts: [] }), voice);
   const parts = [['mount', 'gasket'], ['plate', 'polycarbonate']];
   assert.deepEqual(rows({ ...bauer, parts }), [...parts, ...voice]);
+});
+
+test('every kind of key has its own pitch on every board, and the spacebar is the deepest', () => {
+  const kinds = ['a', 'backspace', 'tab', 'shift', 'enter', ' '];
+  for (const { title, sound: voice } of builds) {
+    const pitches = kinds.map((key) => readKey(synthesizeKey(voice, key)).pitchHz);
+    for (let i = 1; i < kinds.length; i++) {
+      assert.ok(pitches[i] < pitches[i - 1] * 0.97, `${title}: ${kinds[i]} ${pitches[i]} under ${kinds[i - 1]} ${pitches[i - 1]}`);
+    }
+  }
+});
+
+test('the taller caps toward the back ring lower than the home row', () => {
+  const pitch = (keys) => [...keys].reduce((sum, key) => sum + readKey(synthesizeKey(bauer.sound, key)).pitchHz, 0) / keys.length;
+  const [numbers, top, home] = [pitch('1234567890'), pitch('qwertyuiop'), pitch('asdfghjkl')];
+  assert.ok(numbers < top && top < home, [numbers, top, home].join());
+});
+
+const matrix = () => jsx.jsx(BoardProvider, { children: jsx.jsx(SoundMatrix, {}) });
+const boards = (view) => view.all('tr').slice(1).map((row) => builds.find((build) => row.includes(build.title + build.sound.tone)).title);
+
+test('the matrix lists every board from deepest to highest and sorts by any figure', () => {
+  const view = mount(matrix());
+  const read = (build) => readKey(synthesizeKey(build.sound, 'a'));
+  const by = (figure) => [...builds].sort((a, b) => read(a)[figure] - read(b)[figure]).map((build) => build.title);
+  const sorted = () => view.nodes('th').filter((node) => node.props['aria-sort']).map((node) => node.props['aria-sort']);
+  assert.deepEqual(boards(view), by('pitchHz'));
+  assert.deepEqual(sorted(), ['ascending']);
+  view.act('sort by pitch', 'onClick');
+  assert.deepEqual(boards(view), by('pitchHz').reverse());
+  assert.deepEqual(sorted(), ['descending']);
+  view.act('sort by decay', 'onClick');
+  assert.deepEqual(boards(view), by('decayMs'));
+  view.act('sort by peak', 'onClick');
+  assert.deepEqual(boards(view), by('peakMs'));
+});
+
+test('one press on a board turns the sound on, plays it, and draws it against board a', () => {
+  sound = { on: false };
+  const view = mount(matrix());
+  view.act('hear Azoth GMK', 'onClick');
+  assert.equal(sound.on, true);
+  assert.deepEqual(heard(), ['Azoth GMK: a']);
+  assert.ok(view.find('b, Azoth GMK').props.checked);
+  assert.ok(view.find('Azoth GMK over Bauer Lite, from 100 Hz to 8 kHz'));
+  assert.deepEqual(view.all('figcaption'), ['Azoth GMK is 330\u00a0Hz higher and fades 13\u00a0ms sooner than Bauer Lite.']);
+  view.act('hear Bauer Lite', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite: a']);
+  assert.ok(view.find('Bauer Lite over Azoth GMK, from 100 Hz to 8 kHz'));
+  assert.deepEqual(view.all('figcaption'), ['Bauer Lite is 330\u00a0Hz deeper and fades 13\u00a0ms later than Azoth GMK.']);
+  assert.ok(view.find('b, Azoth GMK'));
+});
+
+test('the matrix measures the last key pressed', () => {
+  const view = mount(matrix());
+  const letter = view.all('td').join();
+  assert.equal(view.key(' '), true);
+  assert.notEqual(view.all('td').join(), letter);
+  assert.equal(view.all('caption').join(), 'measured on space');
+  view.act('hear Neo Ergo', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite:  ', 'Neo Ergo:  ']);
+});
+
+const REFERENCES = [['thocky', 'bauer-lite'], ['marbly', 'neo-ergo'], ['clacky', 'azoth-gmk'], ['quiet', 'azoth-dev']]
+  .map(([name, slug]) => [name, builds.find((build) => build.slug === slug)]);
+const useClipboard = (writeText) => Object.defineProperty(globalThis, 'navigator', { value: { clipboard: writeText && { writeText } }, configurable: true });
+
+test('a request can play each sound on the board it is named after, without choosing it', () => {
+  sound = { on: false };
+  const view = mount(jsx.jsx(RequestBuilder, {}));
+  for (const [name, build] of REFERENCES) {
+    view.act(`hear ${name} on the ${build.title}`, 'onClick');
+    assert.equal(sound.on, true);
+    assert.deepEqual(played.splice(0), [synthesizeRun(build.sound)]);
+    assert.equal(view.find(name).props['aria-pressed'], false);
+  }
+});
+
+test('the boards behind the three characters run from deep to crisp, and the quiet one is the quietest', () => {
+  const [deep, balanced, crisp, quiet] = REFERENCES.map(([, build]) => build);
+  const pitch = (build) => readKey(synthesizeKey(build.sound, 'a')).pitchHz;
+  const energy = (build) => synthesizeRun(build.sound).reduce((sum, sample) => sum + sample ** 2, 0);
+  assert.ok(pitch(deep) < pitch(balanced) && pitch(balanced) < pitch(crisp));
+  for (const build of builds) {
+    assert.ok(build === quiet || energy(quiet) < energy(build), build.title);
+    assert.ok(synthesizeRun(build.sound).every((sample) => Math.abs(sample) < 1), `${build.title} clips`);
+  }
+});
+
+test('the spec card fills in as you choose, and copying gives the same brief', async () => {
+  const copied = [];
+  useClipboard(async (text) => { copied.push(text); });
+  const view = mount(jsx.jsx(RequestBuilder, {}));
+  const card = () => view.all('dt').map((label, i) => `${label}: ${view.all('dd')[i]}`);
+  assert.deepEqual(card(), ['need: –', 'size: –', 'sound: –', 'parts: –']);
+  view.act('a full build', 'onClick');
+  view.act('65%', 'onClick');
+  view.act('marbly', 'onClick');
+  view.nodes('textarea')[0].props.onChange({ target: { value: ' a gift for my sister ' } });
+  view.refresh();
+  assert.deepEqual(card(), ['need: a full build', 'size: 65%', 'sound: marbly, like your Neo Ergo', 'parts: –']);
+  view.act('copy brief', 'onClick');
+  await new Promise(setImmediate);
+  view.refresh();
+  assert.deepEqual(copied, [`hi kaush,
+
+here's what i'm after:
+
+need: a full build
+size: 65%
+sound: marbly, like your Neo Ergo
+
+a gift for my sister`]);
+  assert.ok(view.all('p').some((line) => line.startsWith('brief copied')));
+  view.act('marbly', 'onClick');
+  assert.ok(!view.all('p').some((line) => line.startsWith('brief copied')));
+});
+
+test('a blocked copy says so', async () => {
+  for (const write of [undefined, () => Promise.reject(new Error('NotAllowedError'))]) {
+    useClipboard(write);
+    const view = mount(jsx.jsx(RequestBuilder, {}));
+    view.act('copy brief', 'onClick');
+    await new Promise(setImmediate);
+    view.refresh();
+    assert.ok(view.all('p').some((line) => line.startsWith("couldn't copy")));
+  }
 });

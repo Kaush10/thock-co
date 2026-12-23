@@ -5,6 +5,7 @@ export { KeySampler, useKeySound, useTestKeys } from './KeySampler';
 export { Lamp } from './Lamp';
 export { Ledger } from './Ledger';
 export { Panel } from './Panel';
+export { SoundMatrix } from './SoundMatrix';
 export { SoundTest } from './SoundTest';
 export { SpecSheet } from './SpecSheet';
 export { useWaveform } from './useWaveform';

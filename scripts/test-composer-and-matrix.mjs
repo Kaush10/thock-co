@@ -158,10 +158,13 @@ async function loadMessageComposer() {
 async function loadRequestBuilder() {
   const systemStub = toDataUrl(
     `export const Keycap = () => null;
-     export const LedText = () => null;`,
+     export const LedText = () => null;
+     export const Ledger = () => null;`,
     'system.stub.ts',
   );
+  const soundPickerStub = toDataUrl(`export const SOUNDS = []; export const SoundPicker = () => null;`, 'soundPicker.stub.ts');
   return loadTsModule('src/components/RequestBuilder.tsx', {
+    './SoundPicker': soundPickerStub,
     '../hooks/useMediaQuery': mediaUrl,
     '../config/siteConfig': configUrl,
     '../system': systemStub,
@@ -338,6 +341,13 @@ describe('Keyboard.tsx decorative ARIA & interactivity', () => {
     assert.doesNotMatch(interactiveHtml, /\bdisabled=/);
     assert.equal((interactiveHtml.match(/\btabindex="0"/g) ?? []).length, totalKeys);
     assert.match(interactiveHtml, /aria-label="space"/);
+  });
+
+  it('presses a lit key down as well as lighting it', async () => {
+    const { Keyboard } = await loadKeyboard();
+    const html = renderToStaticMarkup(React.createElement(Keyboard, { lit: new Set([' ']) }));
+    assert.equal((html.match(/data-lit="true"/g) ?? []).length, 1);
+    assert.match(html, /data-down="true" data-lit="true"/);
   });
 });
 

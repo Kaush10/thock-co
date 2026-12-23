@@ -59,6 +59,7 @@ Radii: `stage` 28px (photos), `panel` 20px, `cap` 12px.
 | `LedText` | text on an LED display; long text shows its end |
 | `DotWave` | an audio waveform as an LED meter |
 | `KeySampler` | type on a board, or compare two: waveform, spectrum, peak, decay and pitch of the last key |
+| `SoundMatrix` | every board's pitch, decay and peak for the last key, with two boards' spectrums drawn over each other |
 | `SoundTest` | a board's recording: waveform, play keycap, space to toggle while sound is on |
 | `Lamp` | a status light: `inbox open`, `bench full` |
 | `Ledger` | rows of facts with dotted leaders |

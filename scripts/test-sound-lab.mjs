@@ -49,6 +49,7 @@ const react = {
       s.cleanup = effect();
     });
   },
+  useDeferredValue: (value) => value,
   memo: (component) => component,
   forwardRef: (render) => (props) => render(props, null),
 };
@@ -84,6 +85,7 @@ const { readKey, SAMPLE_RATE, synthesizeKey } = load(join(SRC, 'lib/acoustics'))
 const { addToRun, BoardProvider, KeySampler, typingSpeed } = load(join(SRC, 'system/KeySampler'));
 const { SoundTest } = load(join(SRC, 'system/SoundTest'));
 const { SpecSheet } = load(join(SRC, 'system/SpecSheet'));
+const { SoundMatrix } = load(join(SRC, 'system/SoundMatrix'));
 const [bauer, azoth, dev] = builds;
 
 let keydown;
@@ -138,6 +140,7 @@ function mount(root) {
   const view = {
     find: (label) => nodes.find((node) => (node.props['aria-label'] ?? (node.type === 'button' && text(node))) === label),
     all: (type) => nodes.filter((node) => node.type === type).map(text),
+    nodes: (type) => nodes.filter((node) => node.type === type),
     act(label, event, details = {}) {
       const node = view.find(label);
       assert.ok(node, `no control called "${label}"`);
@@ -354,4 +357,49 @@ test('the taller caps toward the back ring lower than the home row', () => {
   const pitch = (keys) => [...keys].reduce((sum, key) => sum + readKey(synthesizeKey(bauer.sound, key)).pitchHz, 0) / keys.length;
   const [numbers, top, home] = [pitch('1234567890'), pitch('qwertyuiop'), pitch('asdfghjkl')];
   assert.ok(numbers < top && top < home, [numbers, top, home].join());
+});
+
+const matrix = () => jsx.jsx(BoardProvider, { children: jsx.jsx(SoundMatrix, {}) });
+const boards = (view) => view.all('tr').slice(1).map((row) => builds.find((build) => row.includes(build.title + build.sound.tone)).title);
+
+test('the matrix lists every board from deepest to highest and sorts by any figure', () => {
+  const view = mount(matrix());
+  const read = (build) => readKey(synthesizeKey(build.sound, 'a'));
+  const by = (figure) => [...builds].sort((a, b) => read(a)[figure] - read(b)[figure]).map((build) => build.title);
+  const sorted = () => view.nodes('th').filter((node) => node.props['aria-sort']).map((node) => node.props['aria-sort']);
+  assert.deepEqual(boards(view), by('pitchHz'));
+  assert.deepEqual(sorted(), ['ascending']);
+  view.act('sort by pitch', 'onClick');
+  assert.deepEqual(boards(view), by('pitchHz').reverse());
+  assert.deepEqual(sorted(), ['descending']);
+  view.act('sort by decay', 'onClick');
+  assert.deepEqual(boards(view), by('decayMs'));
+  view.act('sort by peak', 'onClick');
+  assert.deepEqual(boards(view), by('peakMs'));
+});
+
+test('one press on a board turns the sound on, plays it, and draws it against board a', () => {
+  sound = { on: false };
+  const view = mount(matrix());
+  view.act('hear Azoth GMK', 'onClick');
+  assert.equal(sound.on, true);
+  assert.deepEqual(heard(), ['Azoth GMK: a']);
+  assert.ok(view.find('b, Azoth GMK').props.checked);
+  assert.ok(view.find('Azoth GMK over Bauer Lite, from 100 Hz to 8 kHz'));
+  assert.deepEqual(view.all('figcaption'), ['Azoth GMK is 330\u00a0Hz higher and fades 13\u00a0ms sooner than Bauer Lite.']);
+  view.act('hear Bauer Lite', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite: a']);
+  assert.ok(view.find('Bauer Lite over Azoth GMK, from 100 Hz to 8 kHz'));
+  assert.deepEqual(view.all('figcaption'), ['Bauer Lite is 330\u00a0Hz deeper and fades 13\u00a0ms later than Azoth GMK.']);
+  assert.ok(view.find('b, Azoth GMK'));
+});
+
+test('the matrix measures the last key pressed', () => {
+  const view = mount(matrix());
+  const letter = view.all('td').join();
+  assert.equal(view.key(' '), true);
+  assert.notEqual(view.all('td').join(), letter);
+  assert.equal(view.all('caption').join(), 'measured on space');
+  view.act('hear Neo Ergo', 'onClick');
+  assert.deepEqual(heard(), ['Bauer Lite:  ', 'Neo Ergo:  ']);
 });

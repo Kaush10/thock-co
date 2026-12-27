@@ -43,23 +43,35 @@ export function synthesizeKey(profile: SoundProfile, key: string) {
   const pitch = pitchOf(key, voice);
   const impact = tactile ? 9 : 3;
   const samples = new Float32Array(SAMPLE_RATE * 0.12);
+  const invRate = 1 / SAMPLE_RATE;
+  const flexStep = Math.exp(-320 * invRate);
+  const contactStep = Math.exp(-420 * invRate);
+  const bodyHarm = bodyHz * 1.63;
+  const plateHarm = plateHz * 1.41;
 
   // A short burst excites the case, plate and cap at inharmonic frequencies.
   // Seed the contact noise per key so the display matches the sound.
   let seed = key.charCodeAt(0);
   function strike(start: number, level: number, tuning: number, decay: number) {
     const offset = start * SAMPLE_RATE / 1000;
+    const phaseScale = 2 * Math.PI * tuning * pitch;
+    const envStep = Math.exp(-1000 * invRate / decay);
+    let env = 1;
+    let flex = 1;
+    let contactDecay = 1;
     for (let i = offset; i < samples.length; i++) {
-      const t = (i - offset) / SAMPLE_RATE;
+      const t = (i - offset) * invRate;
       seed = (seed * 16807) % 2147483647;
       const noise = seed / 1073741824 - 1;
-      const envelope = Math.exp(-1000 * t / decay);
       // The cap briefly flexes at contact before settling into the case resonance.
-      const phase = 2 * Math.PI * tuning * pitch * (t + 0.00055 * (1 - Math.exp(-t * 320)));
-      const body = Math.sin(bodyHz * phase) + 0.46 * Math.sin(bodyHz * 1.63 * phase);
-      const plate = Math.sin(plateHz * phase) + 0.5 * Math.sin(plateHz * 1.41 * phase);
-      const contact = noise * Math.exp(-t * 420);
-      samples[i] += level * (body * envelope + brightness * (plate * envelope * envelope + contact));
+      const phase = phaseScale * (t + 0.00055 * (1 - flex));
+      const body = Math.sin(bodyHz * phase) + 0.46 * Math.sin(bodyHarm * phase);
+      const plate = Math.sin(plateHz * phase) + 0.5 * Math.sin(plateHarm * phase);
+      const contact = noise * contactDecay;
+      samples[i] += level * (body * env + brightness * (plate * env * env + contact));
+      env *= envStep;
+      flex *= flexStep;
+      contactDecay *= contactStep;
     }
   }
 
@@ -82,7 +94,8 @@ export function synthesizeRun(profile: SoundProfile) {
   const samples = new Float32Array(SAMPLE_RATE * RUN_MS / 1000);
   for (const [key, at] of RUN) {
     const offset = at * SAMPLE_RATE / 1000;
-    synthesizeKey(profile, key).forEach((sample, i) => { samples[offset + i] += sample; });
+    const keyBuf = synthesizeKey(profile, key);
+    for (let i = 0; i < keyBuf.length; i++) samples[offset + i] += keyBuf[i];
   }
   return samples;
 }
@@ -113,20 +126,90 @@ const TONES = 480;
 // Longer than half a cycle of the deepest spacebar, so a zero crossing isn't taken for silence.
 const QUIET = SAMPLE_RATE * 0.003;
 
-/** Measures a key from the samples that get played, not from the profile behind them. */
-export function readKey(samples: Float32Array): KeyReading {
-  let peak = 0;
-  samples.forEach((sample, i) => { if (Math.abs(sample) > Math.abs(samples[peak])) peak = i; });
-  const floor = Math.abs(samples[peak]) / 10;
-  let end = peak;
-  for (let i = peak; i < samples.length && i - end < QUIET; i++) {
-    if (Math.abs(samples[i]) > floor) end = i;
+// Zero-padded 8192-point radix-2 FFT tables and log-spaced frequency bins,
+// computed once so measuring a key does zero scratch allocations.
+const FFT_N = 8192;
+const TONE_HZ = new Float64Array(TONES);
+const TONE_BIN = new Float64Array(TONES);
+const TONE_TURN = new Float64Array(TONES);
+for (let i = 0; i < TONES; i++) {
+  const hz = LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / (TONES - 1));
+  TONE_HZ[i] = hz;
+  TONE_BIN[i] = (hz * FFT_N) / SAMPLE_RATE;
+  TONE_TURN[i] = 2 * Math.cos((2 * Math.PI * hz) / SAMPLE_RATE);
+}
+
+const BIT_REV = new Uint32Array(FFT_N);
+for (let i = 0, j = 0; i < FFT_N; i++) {
+  BIT_REV[i] = j;
+  let bit = FFT_N >> 1;
+  while (j & bit) {
+    j ^= bit;
+    bit >>= 1;
+  }
+  j |= bit;
+}
+
+const COS_TABLE = new Float64Array(FFT_N >> 1);
+const SIN_TABLE = new Float64Array(FFT_N >> 1);
+for (let i = 0; i < (FFT_N >> 1); i++) {
+  const angle = (-2 * Math.PI * i) / FFT_N;
+  COS_TABLE[i] = Math.cos(angle);
+  SIN_TABLE[i] = Math.sin(angle);
+}
+
+const fftRe = new Float64Array(FFT_N);
+const fftIm = new Float64Array(FFT_N);
+
+function spectrumViaFft(samples: Float32Array): { spectrum: number[]; maxIdx: number } {
+  fftRe.fill(0);
+  fftIm.fill(0);
+  for (let i = 0; i < samples.length; i++) fftRe[BIT_REV[i]] = samples[i];
+
+  for (let size = 2; size <= FFT_N; size <<= 1) {
+    const half = size >> 1;
+    const step = FFT_N / size;
+    for (let i = 0; i < FFT_N; i += size) {
+      for (let j = 0, k = 0; j < half; j++, k += step) {
+        const wr = COS_TABLE[k];
+        const wi = SIN_TABLE[k];
+        const i1 = i + j;
+        const i2 = i1 + half;
+        const tr = wr * fftRe[i2] - wi * fftIm[i2];
+        const ti = wr * fftIm[i2] + wi * fftRe[i2];
+        fftRe[i2] = fftRe[i1] - tr;
+        fftIm[i2] = fftIm[i1] - ti;
+        fftRe[i1] += tr;
+        fftIm[i1] += ti;
+      }
+    }
   }
 
-  const toneAt = (i: number) => LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / (TONES - 1));
-  // Goertzel: how much of one tone is in the signal, without a full transform.
-  const spectrum = Array.from({ length: TONES }, (_, i) => {
-    const turn = 2 * Math.cos(2 * Math.PI * toneAt(i) / SAMPLE_RATE);
+  const spectrum = new Array<number>(TONES);
+  let maxVal = -1;
+  let maxIdx = 0;
+  for (let i = 0; i < TONES; i++) {
+    const bin = TONE_BIN[i];
+    const b0 = bin | 0;
+    const frac = bin - b0;
+    const r = fftRe[b0] + frac * (fftRe[b0 + 1] - fftRe[b0]);
+    const m = fftIm[b0] + frac * (fftIm[b0 + 1] - fftIm[b0]);
+    const mag = Math.hypot(r, m);
+    spectrum[i] = mag;
+    if (mag > maxVal) {
+      maxVal = mag;
+      maxIdx = i;
+    }
+  }
+  return { spectrum, maxIdx };
+}
+
+function spectrumViaGoertzel(samples: Float32Array): { spectrum: number[]; maxIdx: number } {
+  const spectrum = new Array<number>(TONES);
+  let maxVal = -1;
+  let maxIdx = 0;
+  for (let i = 0; i < TONES; i++) {
+    const turn = TONE_TURN[i];
     let last = 0;
     let before = 0;
     for (let n = 0; n < samples.length; n++) {
@@ -134,13 +217,39 @@ export function readKey(samples: Float32Array): KeyReading {
       before = last;
       last = next;
     }
-    return Math.sqrt(Math.max(0, last * last + before * before - turn * last * before));
-  });
+    const mag = Math.sqrt(Math.max(0, last * last + before * before - turn * last * before));
+    spectrum[i] = mag;
+    if (mag > maxVal) {
+      maxVal = mag;
+      maxIdx = i;
+    }
+  }
+  return { spectrum, maxIdx };
+}
+
+/** Measures a key from the samples that get played, not from the profile behind them. */
+export function readKey(samples: Float32Array): KeyReading {
+  let peak = 0;
+  let peakAbs = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const abs = Math.abs(samples[i]);
+    if (abs > peakAbs) {
+      peakAbs = abs;
+      peak = i;
+    }
+  }
+  const floor = peakAbs / 10;
+  let end = peak;
+  for (let i = peak; i < samples.length && i - end < QUIET; i++) {
+    if (Math.abs(samples[i]) > floor) end = i;
+  }
+
+  const { spectrum, maxIdx } = samples.length <= FFT_N ? spectrumViaFft(samples) : spectrumViaGoertzel(samples);
 
   return {
     peakMs: peak * 1000 / SAMPLE_RATE,
     decayMs: (end - peak) * 1000 / SAMPLE_RATE,
-    pitchHz: toneAt(spectrum.indexOf(Math.max(...spectrum))),
+    pitchHz: TONE_HZ[maxIdx],
     spectrum,
   };
 }

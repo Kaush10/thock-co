@@ -25,8 +25,22 @@ after(async () => {
   await server?.close();
 });
 
-async function visit(t, path) {
-  const page = await browser.newPage({ baseURL: server.resolvedUrls.local[0], reducedMotion: 'reduce', hasTouch: true });
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+async function visit(t, path, options = {}) {
+  const page = await browser.newPage({
+    baseURL: server.resolvedUrls.local[0],
+    reducedMotion: 'reduce',
+    hasTouch: true,
+    ...options,
+  });
+  // Keep external texture fetches deterministic and offline-safe.
+  await page.route('https://ksenia-k.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: TINY_PNG }),
+  );
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
@@ -201,4 +215,121 @@ test('context loss keeps the composer usable with touch and keyboard', async (t)
   await button(board, 'A').tap();
   await button(board, 'S').press('Enter');
   assert.equal(await page.getByRole('textbox', { name: 'a message to kaush' }).inputValue(), 'as');
+});
+
+test('all routes render cleanly without overflow across desktop and mobile viewports', async (t) => {
+  const routes = [
+    ['/', /thock&co\./],
+    ['/builds', /builds \| thock&co\./],
+    ['/builds/bauer-lite', /Bauer Lite \| thock&co\./],
+    ['/builds/azoth', /Azoth \| thock&co\./],
+    ['/builds/azoth-dev', /Azoth Dev \| thock&co\./],
+    ['/builds/azoth-gmk', /Azoth GMK \| thock&co\./],
+    ['/builds/neo-ergo', /Neo Ergo \| thock&co\./],
+    ['/builds/nuphy65', /NuPhy 65 \| thock&co\./],
+    ['/commissions', /commissions \| thock&co\./],
+    ['/about', /about \| thock&co\./],
+    ['/not-a-real-page', /page not found \| thock&co\./],
+  ];
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ]) {
+    const page = await visit(t, '/', { viewport, hasTouch: viewport.width < 500 });
+    for (const [path, titlePattern] of routes) {
+      await page.goto(path, { waitUntil: 'networkidle' });
+      assert.match(await page.title(), titlePattern, `${path} at ${viewport.width}px`);
+      await page.locator('main h1').first().waitFor();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      assert.ok(overflow <= 0, `horizontal overflow (${overflow}px) on ${path} at ${viewport.width}px`);
+    }
+  }
+});
+
+test('build detail gallery, lazy lightbox, sampler compare, and arrow navigation work cleanly', async (t) => {
+  const page = await visit(t, '/builds/bauer-lite', { viewport: { width: 1280, height: 800 }, hasTouch: false });
+  // Full-size lightbox image is not mounted until opened.
+  assert.equal(await page.locator('dialog img').count(), 0);
+  await page.getByRole('button', { name: 'show photo 2 of 4' }).click();
+  assert.equal(await page.getByRole('button', { name: 'show photo 2 of 4' }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'expand photo' }).click();
+  await page.locator('dialog[open] img').waitFor();
+  await page.getByRole('button', { name: 'close photo' }).click();
+  await page.locator('dialog img').waitFor({ state: 'detached' });
+
+  await button(page, 'compare').click();
+  await page.getByRole('group', { name: 'board to play' }).waitFor();
+  await page.keyboard.press('k');
+  await button(page, 'reset').click();
+
+  await page.keyboard.press('ArrowRight');
+  await page.waitForURL('**/builds/azoth');
+  assert.match(await page.title(), /Azoth \| thock&co\./);
+});
+
+test('home defers 3D WebGL off-screen and pauses RAF when scrolled away or hidden', async (t) => {
+  const page = await visit(t, '/', { viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference', hasTouch: false });
+  await page.waitForLoadState('networkidle');
+  // Initial load above the fold must not mount WebGL or download Three.js eagerly.
+  assert.equal(await page.locator('main canvas').count(), 0);
+
+  await page.evaluate(() => {
+    window.__rafTicks = 0;
+    const orig = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => orig((ts) => {
+      window.__rafTicks++;
+      return cb(ts);
+    });
+  });
+
+  await page.locator('#sound-test').scrollIntoViewIfNeeded();
+  const canvas = page.locator('#sound-test canvas');
+  await canvas.waitFor();
+  await page.waitForFunction(() => window.__rafTicks > 0);
+
+  // Clicking on the 3D keyboard canvas activates a key and updates the LED display.
+  const box = await canvas.boundingBox();
+  assert.ok(box && box.width > 100 && box.height > 50);
+  await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.5);
+
+  // Scrolling back to top pauses the RAF loop.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => { window.__rafTicks = 0; });
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => window.__rafTicks), 0);
+
+  // Hidden tab also pauses the RAF loop while scrolled in view.
+  await page.locator('#sound-test').scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => window.__rafTicks > 0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(150);
+  await page.evaluate(() => { window.__rafTicks = 0; });
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => window.__rafTicks), 0);
+});
+
+test('commissions form updates brief and releases the globe WebGL context on navigation', async (t) => {
+  const page = await visit(t, '/commissions?sound=thocky', { viewport: { width: 1280, height: 800 }, hasTouch: false });
+  const canvas = page.locator('aside canvas');
+  await canvas.waitFor();
+  await canvas.evaluate((el) => { window.__globeGl = el.getContext('webgl2') ?? el.getContext('webgl'); });
+  assert.ok(await page.evaluate(() => Boolean(window.__globeGl && !window.__globeGl.isContextLost())));
+
+  await button(page, 'a full build').click();
+  await button(page, '65%').click();
+  await button(page, 'i have them').click();
+  await page.locator('textarea').fill('gasket mount');
+  await page.getByText('thocky, like your Bauer Lite').waitFor();
+  await page.getByText('a full build', { exact: true }).nth(1).waitFor();
+
+  await navigate(page, '/about');
+  await page.getByRole('heading', { name: "hey there, i'm kaush." }).waitFor();
+  assert.equal(await page.evaluate(() => window.__globeGl.isContextLost()), true);
 });

@@ -25,6 +25,7 @@ function BuildTile({ build, large, layout, sizes }: {
           {...photoProps(compact ? build.image : build.feature ?? build.image, sizes)}
           alt=""
           loading="lazy"
+          decoding="async"
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
         />
         {compact && <div aria-hidden className="absolute inset-x-0 bottom-0 h-[55%] min-h-28 bg-gradient-to-t from-black/95 via-black/50 to-transparent" />}

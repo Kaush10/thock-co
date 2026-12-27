@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { after, before, mock, test } from 'node:test';
-import { preview } from 'vite';
+import { createServer, preview } from 'vite';
 import { wav } from './wav.mjs';
 
 let browser, server;
@@ -59,6 +59,15 @@ const navigate = (page, path) => page.evaluate((url) => {
   dispatchEvent(new PopStateEvent('popstate'));
 }, path);
 
+const trackDraws = (page) => page.evaluate(() => {
+  const gl = WebGL2RenderingContext.prototype;
+  const draw = gl.drawArrays;
+  gl.drawArrays = function (...args) {
+    this.canvas.dataset.drawn = 'true';
+    draw.apply(this, args);
+  };
+});
+
 test('local WAV comparison, failed replacements and the sound link keep the same board', async (t) => {
   const page = await visit(t, '/builds');
   const input = page.locator('input[type=file]');
@@ -111,6 +120,56 @@ test('a new sound cuts off the last run and mute closes the output', async (t) =
   assert.equal(await page.evaluate(() => window.stopped.context.state), 'running');
   await button(page, 'Mute').click();
   assert.equal(await page.evaluate(() => window.stopped.context.state), 'closed');
+});
+
+test('switching board previews stops the prior sound without cutting off typed keys', async (t) => {
+  const page = await visit(t, '/builds');
+  await page.evaluate(() => {
+    window.stops = 0;
+    const stop = AudioBufferSourceNode.prototype.stop;
+    AudioBufferSourceNode.prototype.stop = function () {
+      window.stops++;
+      stop.call(this);
+    };
+  });
+  const first = button(page, 'hear Bauer Lite');
+  await first.scrollIntoViewIfNeeded();
+  await first.evaluate((el) => {
+    el.click();
+    document.querySelector('[aria-label="hear Azoth"]').click();
+  });
+  assert.equal(await page.evaluate(() => window.stops), 1);
+  await page.keyboard.type('as');
+  assert.equal(await page.evaluate(() => window.stops), 1);
+});
+
+test('a denied audio resume releases the preview and resets its playback state', async (t) => {
+  const page = await visit(t, '/commissions');
+  await page.evaluate(() => {
+    window.AudioContext = class extends AudioContext {
+      constructor() { super(); window.output = this; }
+      get state() { return super.state === 'closed' ? 'closed' : 'suspended'; }
+      resume() { return Promise.reject(new DOMException('blocked', 'NotAllowedError')); }
+    };
+  });
+  await page.getByRole('button', { name: /hear thocky/ }).click();
+  await page.waitForFunction(() => window.output.state === 'closed');
+  assert.equal(await button(page, 'Unmute').count(), 1);
+});
+
+test('a late music failure leaves a newer key preview running', async (t) => {
+  const page = await visit(t, '/commissions');
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.play = () => new Promise((_, reject) => { window.denyMusic = reject; });
+    window.AudioContext = class extends AudioContext {
+      constructor() { super(); window.output = this; }
+    };
+  });
+  await button(page, 'Unmute').click();
+  await page.getByRole('button', { name: /hear thocky/ }).click();
+  await page.waitForFunction(() => window.output.state === 'running');
+  await page.evaluate(() => window.denyMusic(new DOMException('blocked', 'NotAllowedError')));
+  assert.equal(await page.evaluate(() => window.output.state), 'running');
 });
 
 test('the development route has the production fallback and title', async (t) => {
@@ -215,6 +274,87 @@ test('context loss keeps the composer usable with touch and keyboard', async (t)
   await button(board, 'A').tap();
   await button(board, 'S').press('Enter');
   assert.equal(await page.getByRole('textbox', { name: 'a message to kaush' }).inputValue(), 'as');
+});
+
+for (const [path, selector] of [['/', 'main canvas'], ['/commissions', 'aside canvas']]) {
+  test(`the canvas on ${path} follows density changes at a fixed CSS size`, async (t) => {
+    const viewport = { width: 1280, height: 900 };
+    const page = await visit(t, path, { viewport });
+    if (path === '/') await button(page, 'say hi').scrollIntoViewIfNeeded();
+    const canvas = page.locator(selector);
+    await canvas.scrollIntoViewIfNeeded();
+    const cdp = await page.context().newCDPSession(page);
+    const size = await canvas.evaluate((el) => [el.clientWidth, el.clientHeight]);
+    // A viewport change makes Chromium deliver emulated resolution media events.
+    for (const [deviceScaleFactor, height] of [[2, 901], [1.5, 900]]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, height, deviceScaleFactor, mobile: false });
+      const expected = size.map((length) => Math.floor(length * deviceScaleFactor));
+      await page.waitForFunction(([selector, w, h]) => {
+        const el = document.querySelector(selector);
+        return el.width === w && el.height === h;
+      }, [selector, ...expected]);
+    }
+  });
+}
+
+test('the development StrictMode remount leaves the globe context usable', async (t) => {
+  // preview() sets the process to production, which disables effect replay.
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'development';
+  t.after(() => { process.env.NODE_ENV = previous; });
+  const dev = await createServer({ server: { host: '127.0.0.1', port: 0, open: false } });
+  await dev.listen();
+  const page = await visit(t, '/about', { baseURL: dev.resolvedUrls.local[0], viewport: { width: 1280, height: 1000 } })
+    .finally(() => t.after(() => dev.close()));
+  await trackDraws(page);
+  await navigate(page, '/commissions');
+  await page.locator('aside canvas').scrollIntoViewIfNeeded();
+  await page.locator('aside canvas[data-drawn]').waitFor();
+});
+
+test('visibility changes cannot restart the globe until the context is restored', async (t) => {
+  const page = await visit(t, '/commissions', { reducedMotion: 'no-preference', viewport: { width: 1280, height: 1000 } });
+  await trackDraws(page);
+  const canvas = page.locator('aside canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  await page.locator('aside canvas[data-drawn]').waitFor();
+  const scheduled = await canvas.evaluate(async (el) => {
+    window.loss = el.getContext('webgl2').getExtension('WEBGL_lose_context');
+    const lost = new Promise((resolve) => el.addEventListener('webglcontextlost', resolve, { once: true }));
+    window.loss.loseContext();
+    await lost;
+    const raf = window.requestAnimationFrame;
+    let requests = 0;
+    window.requestAnimationFrame = (callback) => { requests++; return raf(callback); };
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.requestAnimationFrame = raf;
+    delete el.dataset.drawn;
+    return requests;
+  });
+  assert.equal(scheduled, 0);
+  await page.evaluate(() => window.loss.restoreContext());
+  await page.locator('aside canvas[data-drawn]').waitFor();
+});
+
+test('batched intersections use the most recent visibility of each canvas', async (t) => {
+  const page = await visit(t, '/about', { viewport: { width: 1280, height: 1000 } });
+  await trackDraws(page);
+  await page.evaluate(() => {
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(callback, options) {
+        super((entries, observer) => {
+          // Both threshold crossings were queued before delivery.
+          callback([{ isIntersecting: false, intersectionRatio: 0 }, ...entries], observer);
+        }, options);
+      }
+    };
+  });
+  await navigate(page, '/commissions');
+  await page.locator('aside canvas').scrollIntoViewIfNeeded();
+  await page.locator('aside canvas[data-drawn]').waitFor();
+  await navigate(page, '/');
+  await button(page, 'say hi').scrollIntoViewIfNeeded();
+  await page.locator('main canvas[data-drawn]').waitFor();
 });
 
 test('all routes render cleanly without overflow across desktop and mobile viewports', async (t) => {

@@ -149,12 +149,12 @@ export function MessageComposer() {
     let observer: IntersectionObserver | null = null;
     let preload: IntersectionObserver | null = null;
     if (typeof IntersectionObserver !== 'undefined') {
-      observer = new IntersectionObserver(([entry]) => {
-        visible = entry.intersectionRatio >= 0.4;
+      observer = new IntersectionObserver((entries) => {
+        visible = entries[entries.length - 1].intersectionRatio >= 0.4;
       }, { threshold: 0.4 });
       observer.observe(section);
-      preload = new IntersectionObserver(([entry]) => {
-        if (entry?.isIntersecting) {
+      preload = new IntersectionObserver((entries) => {
+        if (entries[entries.length - 1].isIntersecting) {
           setNear(true);
           preload?.disconnect();
         }

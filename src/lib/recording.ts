@@ -49,7 +49,8 @@ function cut(clip: Float32Array) {
     const strike = new Float32Array(STRIKE_MS * MS);
     strike.set(clip.subarray(start * MS, end * MS));
     // Fade the last 5 ms, so the cut doesn't click.
-    strikes.push(strike.map((sample, i) => sample * (PEAK / peak) * Math.min(1, (strike.length - i) / (5 * MS))));
+    const gain = PEAK / top(start, end);
+    strikes.push(strike.map((sample, i) => sample * gain * Math.min(1, (strike.length - i) / (5 * MS))));
 
     const landed = level.indexOf(peak, ms);
     const clear = peak - Math.max(top(start - 30, start), top(landed + 40, end));

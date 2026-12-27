@@ -35,6 +35,7 @@ async function mount(id, platform = 'Win32') {
     disconnect() {}
   }
   const modules = {
+    '../lib/pixelRatio': { watchPixelRatio: () => () => {} },
     react: {
       useRef: (value) => ({ current: value === null ? host : value }),
       useEffect: (effect) => { unmount = effect(); },

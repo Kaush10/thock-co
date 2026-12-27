@@ -87,7 +87,7 @@ export function useKeySound({ fixed, paired, yours }: { fixed?: Build; paired?: 
   useEffect(() => { if (fixed) select(fixed); }, [fixed, select]);
 
   const play = (board: Playable) => {
-    if (on) playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE);
+    if (on) playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE, true);
   };
   // Switching repeats the last key, so the board is the only thing that changes.
   const listen = (to: 'a' | 'b', board: Playable) => {
@@ -99,7 +99,7 @@ export function useKeySound({ fixed, paired, yours }: { fixed?: Build; paired?: 
     setAmbientOn(true, false);
     if ('slug' in board && board !== a) setRival(board);
     setSide(board === a ? 'a' : 'b');
-    playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE);
+    playKey(keySamples(board.sound, lastKey.current), SAMPLE_RATE, true);
   };
 
   const live = side === 'b' && b ? b : a;
@@ -155,7 +155,7 @@ export function useKeySound({ fixed, paired, yours }: { fixed?: Build; paired?: 
           onClick={(event) => {
             if (event.detail) event.currentTarget.blur();
             setAmbientOn(!on, false);
-            if (!on) playKey(keySamples(live.sound, 'a'), SAMPLE_RATE);
+            if (!on) playKey(keySamples(live.sound, 'a'), SAMPLE_RATE, true);
           }}
         >
           {on ? <Volume2 size={17} className="text-signal" /> : <VolumeX size={17} />}

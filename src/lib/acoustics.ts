@@ -130,12 +130,23 @@ const QUIET = SAMPLE_RATE * 0.003;
 // computed once so measuring a key does zero scratch allocations.
 const FFT_N = 8192;
 const TONE_HZ = new Float64Array(TONES);
-const TONE_BIN = new Float64Array(TONES);
+// Interpolate the complex spectrum around each requested tone. Linear interpolation
+// can attenuate a peak between bins enough to change which tone wins.
+const TAPS = 12;
+const FIRST_BIN = new Uint32Array(TONES);
+const WEIGHTS = new Float64Array(TONES * TAPS);
 const TONE_TURN = new Float64Array(TONES);
 for (let i = 0; i < TONES; i++) {
   const hz = LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / (TONES - 1));
   TONE_HZ[i] = hz;
-  TONE_BIN[i] = (hz * FFT_N) / SAMPLE_RATE;
+  const bin = hz * FFT_N / SAMPLE_RATE;
+  FIRST_BIN[i] = Math.floor(bin) - TAPS / 2 + 1;
+  const x = bin - FIRST_BIN[i];
+  for (let j = 0; j < TAPS; j++) {
+    let weight = 1;
+    for (let k = 0; k < TAPS; k++) if (k !== j) weight *= (x - k) / (j - k);
+    WEIGHTS[i * TAPS + j] = weight;
+  }
   TONE_TURN[i] = 2 * Math.cos((2 * Math.PI * hz) / SAMPLE_RATE);
 }
 
@@ -164,7 +175,9 @@ const fftIm = new Float64Array(FFT_N);
 function spectrumViaFft(samples: Float32Array): { spectrum: number[]; maxIdx: number } {
   fftRe.fill(0);
   fftIm.fill(0);
-  for (let i = 0; i < samples.length; i++) fftRe[BIT_REV[i]] = samples[i];
+  // Center the strike around time zero to limit phase change between bins.
+  const offset = FFT_N - Math.floor(samples.length / 2);
+  for (let i = 0; i < samples.length; i++) fftRe[BIT_REV[(offset + i) % FFT_N]] = samples[i];
 
   for (let size = 2; size <= FFT_N; size <<= 1) {
     const half = size >> 1;
@@ -189,11 +202,14 @@ function spectrumViaFft(samples: Float32Array): { spectrum: number[]; maxIdx: nu
   let maxVal = -1;
   let maxIdx = 0;
   for (let i = 0; i < TONES; i++) {
-    const bin = TONE_BIN[i];
-    const b0 = bin | 0;
-    const frac = bin - b0;
-    const r = fftRe[b0] + frac * (fftRe[b0 + 1] - fftRe[b0]);
-    const m = fftIm[b0] + frac * (fftIm[b0 + 1] - fftIm[b0]);
+    let r = 0;
+    let m = 0;
+    for (let j = 0; j < TAPS; j++) {
+      const weight = WEIGHTS[i * TAPS + j];
+      const bin = FIRST_BIN[i] + j;
+      r += weight * fftRe[bin];
+      m += weight * fftIm[bin];
+    }
     const mag = Math.hypot(r, m);
     spectrum[i] = mag;
     if (mag > maxVal) {
@@ -244,7 +260,7 @@ export function readKey(samples: Float32Array): KeyReading {
     if (Math.abs(samples[i]) > floor) end = i;
   }
 
-  const { spectrum, maxIdx } = samples.length <= FFT_N ? spectrumViaFft(samples) : spectrumViaGoertzel(samples);
+  const { spectrum, maxIdx } = samples.length <= FFT_N / 2 ? spectrumViaFft(samples) : spectrumViaGoertzel(samples);
 
   return {
     peakMs: peak * 1000 / SAMPLE_RATE,

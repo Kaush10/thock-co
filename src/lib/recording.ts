@@ -100,7 +100,8 @@ export function nearest<T extends { reading: KeyReading }>(yours: KeyReading, bo
   const far = boards.map(() => 0);
   for (const gap of GAPS) {
     const gaps = boards.map((board) => gap(yours, board.reading));
-    gaps.forEach((value, i) => { far[i] += value / Math.max(...gaps); });
+    const widest = Math.max(...gaps);
+    if (widest > 0) gaps.forEach((value, i) => { far[i] += value / widest; });
   }
   return boards.map((board, i) => ({ board, far: far[i] })).sort((a, b) => a.far - b.far).map(({ board }) => board);
 }

@@ -32,26 +32,13 @@ export function computeWaveformPeaks(samples: ArrayLike<number>, columns: number
  * drawing as a DotWave. Returns null until it's ready, or if it fails.
  */
 export function useWaveform(src: string | undefined, columns: number) {
-  const [peaks, setPeaks] = useState<number[] | null>(null);
-  const [loadedSrc, setLoadedSrc] = useState<string | undefined>(undefined);
+  const [wave, setWave] = useState<{ src: string; peaks: number[] }>();
 
   useEffect(() => {
-    setPeaks(null);
-    setLoadedSrc(undefined);
+    setWave(undefined);
     if (!src) return;
 
-    let cancelled = false;
     const controller = new AbortController();
-    let context: AudioContext | null = null;
-
-    const closeContext = () => {
-      if (!context) return;
-      const ctx = context;
-      context = null;
-      if (ctx.state !== 'closed') {
-        void ctx.close().catch(() => {});
-      }
-    };
 
     fetch(src, { signal: controller.signal })
       .then((response) => {
@@ -61,28 +48,20 @@ export function useWaveform(src: string | undefined, columns: number) {
         return response.arrayBuffer();
       })
       .then((data) => {
-        if (!data || cancelled) return null;
-        context = new AudioContext();
-        return context.decodeAudioData(data);
+        if (!data || controller.signal.aborted) return null;
+        return new OfflineAudioContext(1, 1, 44100).decodeAudioData(data);
       })
       .then((buffer) => {
-        if (!buffer || cancelled) return;
-        const nextPeaks = computeWaveformPeaks(buffer.getChannelData(0), columns);
-        setPeaks(nextPeaks);
-        setLoadedSrc(src);
+        if (!buffer || controller.signal.aborted) return;
+        setWave({ src, peaks: computeWaveformPeaks(buffer.getChannelData(0), columns) });
       })
       .catch((error: unknown) => {
-        if (cancelled || (error instanceof DOMException && error.name === 'AbortError')) return;
+        if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
         console.warn('waveform:', error);
-      })
-      .finally(closeContext);
+      });
 
-    return () => {
-      cancelled = true;
-      controller.abort();
-      closeContext();
-    };
+    return () => controller.abort();
   }, [src, columns]);
 
-  return src && loadedSrc === src ? peaks : null;
+  return wave && wave.src === src && wave.peaks.length === columns ? wave.peaks : null;
 }

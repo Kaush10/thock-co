@@ -20,6 +20,7 @@ const { outputText } = ts.transpileModule(source, {
 async function mount(id, platform = 'Win32') {
   const canvas = Object.assign(new EventTarget(), {
     style: {},
+    getContext: () => ({ isContextLost: () => false, getExtension: () => null }),
     setAttribute() {},
     remove() {},
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
@@ -35,14 +36,13 @@ async function mount(id, platform = 'Win32') {
   }
   const modules = {
     react: {
-      useRef: (value) => ({ current: value ?? host }),
+      useRef: (value) => ({ current: value === null ? host : value }),
       useEffect: (effect) => { unmount = effect(); },
     },
     'react/jsx-runtime': { jsx() {} },
     three: {
       ...THREE,
       WebGLRenderer: class {
-        domElement = canvas;
         shadowMap = {};
         setPixelRatio() {}
         dispose() {}
@@ -60,10 +60,11 @@ async function mount(id, platform = 'Win32') {
   runInNewContext(`${outputText}\nbuildScene = stubScene;`, {
     exports,
     require: (name) => modules[name],
-    stubScene: () => ({ keys, dispose() {} }),
+    stubScene: () => ({ keys }),
     navigator: { platform },
-    document: Object.assign(new EventTarget(), { hidden: true, fonts: { load() {} } }),
-    window: Object.assign(new EventTarget(), { matchMedia: () => ({ matches: false }) }),
+    AbortController,
+    document: Object.assign(new EventTarget(), { createElement: () => canvas, hidden: true, fonts: { load() {} } }),
+    window: Object.assign(new EventTarget(), { matchMedia: () => new EventTarget() }),
     ResizeObserver: Observer,
     IntersectionObserver: Observer,
     performance,

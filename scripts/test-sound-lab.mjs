@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
+import { wav } from './wav.mjs';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 
@@ -104,7 +105,10 @@ beforeEach(() => {
   globalThis.window = {
     innerHeight: 800,
     matchMedia: () => ({ matches: true }),
-    addEventListener: (_, listener, first) => { keydown = new Set(first ? [listener, ...keydown] : [...keydown, listener]); },
+    addEventListener: (_, listener, options) => {
+      keydown = new Set(options?.capture ? [listener, ...keydown] : [...keydown, listener]);
+      options?.signal.addEventListener('abort', () => keydown.delete(listener));
+    },
     removeEventListener: (_, listener) => keydown.delete(listener),
   };
   globalThis.Element = globalThis.HTMLElement = class {
@@ -289,8 +293,9 @@ test('a recording takes Space only while sound is on and nobody is typing', () =
   globalThis.Audio = class {
     addEventListener() {}
     removeEventListener() {}
-    pause() {}
-    play() { played.push('recording'); return new Promise(() => {}); }
+    pause() { this.paused = true; played.push('pause'); }
+    paused = true;
+    play() { this.paused = false; played.push('recording'); return new Promise(() => {}); }
   };
   globalThis.fetch = () => new Promise(() => {});
   const recording = jsx.jsx(SoundTest, { src: '/sound.mp3' });
@@ -306,6 +311,10 @@ test('a recording takes Space only while sound is on and nobody is typing', () =
   assert.deepEqual(played, []);
   assert.equal(view.key(' '), true);
   assert.deepEqual(played, ['recording']);
+  // A second Space can stop a request before playback has started.
+  view.key(' ');
+  assert.deepEqual(played, ['recording', 'pause']);
+  view.unmount();
 });
 
 test('readKey finds the pitch, peak and decay of a strike, without the key coming back up', () => {
@@ -507,15 +516,6 @@ function resample(samples, from, to) {
     return sum;
   });
 }
-function wav(channels, rate = SAMPLE_RATE, name = 'typing.wav') {
-  const frames = channels[0].length;
-  const view = new DataView(new ArrayBuffer(44 + frames * channels.length * 2));
-  view.setUint32(0, 0x52494646);
-  view.setUint16(22, channels.length, true);
-  view.setUint32(24, rate, true);
-  channels.forEach((samples, c) => samples.forEach((sample, i) => view.setInt16(44 + 2 * (i * channels.length + c), sample * 32767, true)));
-  return new File([view], name, { type: 'audio/wav' });
-}
 /** Silence with samples laid in at the given times, in ms. */
 function clip(length, ...parts) {
   const samples = new Float32Array(length * SAMPLE_RATE / 1000);
@@ -598,6 +598,13 @@ test('a huge file is turned away unread, and only the start of a long one is use
   assert.equal(long.strikes.length, 1);
   assert.equal(long.trimmed, true);
   assert.equal((await importRecording(wav([clip(3000, [500, key])]))).trimmed, false);
+});
+
+test('a shared pitch leaves decay and spectrum to decide the closest board', () => {
+  const reading = readKey(synthesizeKey(bauer.sound, 'a'));
+  const longer = { reading: { ...reading, decayMs: reading.decayMs + 10 } };
+  const exact = { reading };
+  assert.equal(nearest(reading, [longer, exact])[0], exact);
 });
 
 test('the closest board to a recording of a board is that board', async () => {
@@ -710,7 +717,14 @@ test('a recording can be dropped on the panel, and a bad one says why without lo
 /** A microphone that hears `file`. Returns what the page asked it for, and whether it's still on. */
 function microphone(file) {
   const mic = { on: false };
-  const track = { stop() { if (mic.on) { mic.on = false; mic.recorder?.ondataavailable?.({ data: file }); } } };
+  const track = Object.assign(new EventTarget(), {
+    stop() {
+      if (!mic.on) return;
+      mic.on = false;
+      mic.recorder?.ondataavailable?.({ data: file });
+      mic.recorder?.onstop?.();
+    },
+  });
   globalThis.MediaRecorder = class { constructor() { mic.recorder = this; } start() {} };
   const getUserMedia = async (asked) => { Object.assign(mic, { on: true, asked }); return { getTracks: () => [track] }; };
   Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: file && { getUserMedia } }, configurable: true });

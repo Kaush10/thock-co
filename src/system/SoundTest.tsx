@@ -27,8 +27,6 @@ const INTERACTIVE_SELECTOR =
 export function SoundTest({ src, note, title = 'sound test' }: { src?: string; note?: string; title?: string }) {
   const peaks = useWaveform(src, COLUMNS);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const playTokenRef = useRef(0);
-  const duckedRef = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -47,42 +45,33 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
     setMissing(false);
     if (!src) return;
 
-    let active = true;
     const audio = new Audio(src);
     audio.preload = 'metadata';
     audioRef.current = audio;
     const onMeta = () => {
-      if (!active) return;
       setDuration(Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0);
     };
     const onError = () => {
-      if (!active) return;
       setMissing(true);
       setPlaying(false);
     };
+    const onPause = () => {
+      if (audio.paused) setPlaying(false);
+    };
     const onEnd = () => {
-      if (!active) return;
       setPlaying(false);
       setProgress(1);
-      if (duckedRef.current) {
-        duckedRef.current = false;
-        duckAmbient(false);
-      }
     };
     audio.addEventListener('error', onError);
     audio.addEventListener('loadedmetadata', onMeta);
+    audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnd);
     return () => {
-      active = false;
-      playTokenRef.current += 1;
-      audio.pause();
-      if (duckedRef.current) {
-        duckedRef.current = false;
-        duckAmbient(false);
-      }
       audio.removeEventListener('error', onError);
       audio.removeEventListener('loadedmetadata', onMeta);
+      audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnd);
+      audio.pause();
       audioRef.current = null;
     };
   }, [src]);
@@ -90,45 +79,33 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
   // LEDs step rather than glide: sample the playhead on a fixed beat.
   useEffect(() => {
     if (!playing) return;
+    duckAmbient(true);
     const id = setInterval(() => {
       const audio = audioRef.current;
       if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
         setProgress(Math.min(1, Math.max(0, audio.currentTime / audio.duration)));
       }
     }, LED_STEP_MS);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      duckAmbient(false);
+    };
   }, [playing]);
 
   const toggle = () => {
     const audio = audioRef.current;
     if (!audio || !recorded) return;
-    if (playing) {
-      playTokenRef.current += 1;
+    // play() clears paused immediately, even while the audio is still loading.
+    if (!audio.paused) {
       audio.pause();
       setPlaying(false);
-      if (duckedRef.current) {
-        duckedRef.current = false;
-        duckAmbient(false);
-      }
       return;
     }
     if (audio.ended || progress >= 1) audio.currentTime = 0;
-    const token = ++playTokenRef.current;
-    audio.play().then(
-      () => {
-        if (playTokenRef.current !== token || audioRef.current !== audio) {
-          audio.pause();
-          return;
-        }
-        setPlaying(true);
-        duckedRef.current = true;
-        duckAmbient(true);
-      },
-      (error: unknown) => {
-        if (playTokenRef.current !== token || audioRef.current !== audio) return;
-        console.warn('sound test:', error);
-      },
-    );
+    setPlaying(true);
+    void audio.play().catch(() => {
+      if (audioRef.current === audio && audio.paused) setPlaying(false);
+    });
   };
 
   // Unless the visitor is typing or on another control.
@@ -137,7 +114,7 @@ export function SoundTest({ src, note, title = 'sound test' }: { src?: string; n
   useEffect(() => {
     if (!spaceToggles) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat) return;
+      if (event.defaultPrevented || event.isComposing || event.code !== 'Space' || event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && target.isContentEditable) return;

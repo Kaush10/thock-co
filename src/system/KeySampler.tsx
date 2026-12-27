@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { ChevronDown, Volume2, VolumeX } from 'lucide-react';
 import { builds, type Build } from '../data/builds';
 import { keySamples, SAMPLE_RATE } from '../lib/acoustics';
-import { playKey, setAmbientOn, useAmbient } from '../lib/ambient';
+import { closeKeys, playKey, setAmbientOn, useAmbient } from '../lib/ambient';
 import type { Recording } from '../lib/recording';
 import { Keycap } from './Keycap';
 import { Panel } from './Panel';
@@ -83,6 +83,7 @@ export function useKeySound({ fixed, paired, yours }: { fixed?: Build; paired?: 
   const { on } = useAmbient();
   const id = useId();
   const lastKey = useRef('a');
+  useEffect(() => closeKeys, []);
   useEffect(() => { if (fixed) select(fixed); }, [fixed, select]);
 
   const play = (board: Playable) => {

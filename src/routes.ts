@@ -64,7 +64,7 @@ export function normalizeRoutePath(path: string): string {
 export function metaFor(path: string): PageMeta {
   const clean = normalizeRoutePath(path);
   if (STATIC_PAGES[clean]) return STATIC_PAGES[clean];
-  if (clean === '/system') return { title: `system | ${SITE_NAME}`, description: 'design system reference' };
+  if (clean === '/system' && (import.meta as ImportMeta & { env?: { DEV: boolean } }).env?.DEV) return { title: `system | ${SITE_NAME}`, description: 'design system reference' };
   const build = builds.find((b) => `/builds/${b.slug}` === clean);
   if (build) return { title: `${build.title} | ${SITE_NAME}`, description: `${build.title}, a keyboard kaush built in ${build.built}: the parts, photos and a sound test.` };
   return NOT_FOUND;

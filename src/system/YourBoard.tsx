@@ -29,60 +29,92 @@ export function useYourBoard({ recording, order, onChange }: {
   onChange: (recording: Recording | null) => void;
 }) {
   const [note, setNote] = useState<keyof typeof NOTES>();
-  const [take, setTake] = useState<{ stream: MediaStream; left: number } | null>(null);
+  const [left, setLeft] = useState(0);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  // The last thing the visitor asked for. Answers to anything before it are dropped.
-  const latest = useRef<unknown>();
-  useEffect(() => () => { latest.current = undefined; }, []);
+  const latest = useRef<AbortController>();
+  useEffect(() => () => latest.current?.abort(), []);
+
+  const cancel = () => {
+    latest.current?.abort();
+    setLeft(0);
+    setNote(undefined);
+  };
+
+  const begin = (message: 'reading' | 'asking') => {
+    cancel();
+    latest.current = new AbortController();
+    setNote(message);
+    return latest.current.signal;
+  };
 
   const open = async (file?: Blob) => {
     if (!file) return;
-    latest.current = file;
-    setTake(null);
-    setNote('reading');
+    const signal = begin('reading');
     const result = await importRecording(file);
-    if (latest.current !== file) return;
+    if (signal.aborted) return;
     setNote(typeof result === 'string' ? result : undefined);
     if (typeof result !== 'string') onChange(result);
   };
 
   const record = async () => {
-    const request = latest.current = {};
-    setNote('asking');
+    const signal = begin('asking');
+    const fail = () => {
+      if (signal.aborted) return;
+      cancel();
+      setNote('no microphone');
+    };
+
     const stream = await openMicrophone().catch(() => null);
-    if (latest.current !== request) return stream && closeMicrophone(stream);
-    setNote(stream ? undefined : 'no microphone');
-    setTake(stream && { stream, left: RECORD_S });
-  };
-  const stream = take?.stream;
-  useEffect(() => {
-    if (!stream) return;
-    const recorder = new MediaRecorder(stream);
-    // Comes once, when the microphone closes.
-    recorder.ondataavailable = (event) => void open(event.data);
-    recorder.start();
+    if (!stream) return fail();
+    if (signal.aborted) return closeMicrophone(stream);
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream);
+      recorder.start();
+    } catch {
+      closeMicrophone(stream);
+      return fail();
+    }
+    setNote(undefined);
+    setLeft(RECORD_S);
     duckAmbient(true);
-    // These keys are for the microphone. They shouldn't play a board or scroll the page.
+
+    // Leave controls (especially cancel) usable from the keyboard.
     const hush = (event: KeyboardEvent) => {
-      const typing = event.key.length === 1 || event.key === 'Enter' || event.key === 'Backspace';
+      if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable]')) return;
+      const typing = event.key.length === 1 || ['Enter', 'Backspace', 'Shift'].includes(event.key);
       if (typing && !event.ctrlKey && !event.metaKey && !event.altKey) event.preventDefault();
     };
-    window.addEventListener('keydown', hush, true);
-    return () => {
-      recorder.ondataavailable = null;
-      closeMicrophone(stream);
-      duckAmbient(false);
-      window.removeEventListener('keydown', hush, true);
+    window.addEventListener('keydown', hush, { capture: true, signal });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = ({ data }) => chunks.push(data);
+    recorder.onerror = fail;
+    for (const track of stream.getTracks()) track.addEventListener('ended', fail, { signal });
+    let complete = false;
+    recorder.onstop = () => {
+      if (signal.aborted) return;
+      const file = new Blob(chunks);
+      if (!complete || !file.size) return fail();
+      void open(file);
     };
-  }, [stream]);
-  // There's no stop button, because its click would be the loudest thing on the recording.
+    // Stop at the deadline even if rendering the countdown falls behind.
+    const deadline = setTimeout(() => {
+      complete = true;
+      closeMicrophone(stream);
+    }, RECORD_S * 1000);
+    signal.addEventListener('abort', () => {
+      clearTimeout(deadline);
+      if (!complete) closeMicrophone(stream);
+      duckAmbient(false);
+    });
+  };
+
   useEffect(() => {
-    if (!take) return;
-    if (!take.left) return closeMicrophone(take.stream);
-    const second = setTimeout(() => setTake({ ...take, left: take.left - 1 }), 1000);
+    if (left <= 1) return;
+    const second = setTimeout(() => setLeft(left - 1), 1000);
     return () => clearTimeout(second);
-  }, [take]);
+  }, [left]);
 
   const step = (event: MouseEvent<HTMLButtonElement>, by: number) => {
     if (event.detail) event.currentTarget.blur();
@@ -92,8 +124,7 @@ export function useYourBoard({ recording, order, onChange }: {
   };
 
   const remove = () => {
-    latest.current = undefined;
-    setNote(undefined);
+    cancel();
     onChange(null);
   };
 
@@ -113,10 +144,10 @@ export function useYourBoard({ recording, order, onChange }: {
   };
 
   const heading = over ? 'drop it anywhere on this panel'
-    : take ? 'type a few keys'
+    : left ? 'type a few keys'
     : recording ? `your board sounds closest to my ${order[0].title}`
     : 'compare your own board';
-  const detail = take ? `your microphone is on. it turns off by itself after ${RECORD_S} seconds.`
+  const detail = left ? `your microphone is on. it turns off by itself after ${RECORD_S} seconds.`
     : note ? NOTES[note]
     : recording ? `going by pitch, decay and spectrum, counted equally. yours is a recording and mine are synthesized, so it's a rough match.${recording.trimmed ? ` i used the first ${LISTEN_S} seconds.` : ''}`
     : 'record a few seconds of typing, or drop in a file. your browser reads it right here, and it never leaves this page.';
@@ -148,10 +179,10 @@ export function useYourBoard({ recording, order, onChange }: {
         }}
       />
       <div className="flex items-center gap-3">
-        {take ? (
+        {left ? (
           <>
-            <span className="t-small whitespace-nowrap tabular-nums text-signal" aria-hidden>{take.left} s left</span>
-            <button type="button" className="t-small min-h-11 px-2 text-ash hover:text-bone" onClick={() => setTake(null)}>cancel</button>
+            <span className="t-small whitespace-nowrap tabular-nums text-signal" aria-hidden>{left} s left</span>
+            <button type="button" className="t-small min-h-11 px-2 text-ash hover:text-bone" onClick={cancel}>cancel</button>
           </>
         ) : recording ? (
           <>
@@ -166,7 +197,7 @@ export function useYourBoard({ recording, order, onChange }: {
           </>
         ) : (
           <>
-            <Keycap variant="dark" align="label" legend="record" onClick={() => void record()} />
+            <Keycap variant="dark" align="label" legend={note === 'asking' ? 'cancel' : 'record'} onClick={note === 'asking' ? cancel : record} />
             <Keycap variant="dark" align="label" legend="add a file" onClick={() => input.current!.click()} />
           </>
         )}

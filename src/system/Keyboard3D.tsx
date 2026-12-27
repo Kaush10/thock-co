@@ -183,17 +183,19 @@ type KeyMesh = {
   glow: number;
 };
 
-function buildScene(renderer: THREE.WebGLRenderer) {
-  const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const envTarget = pmrem.fromScene(room, 0.04);
-  room.dispose();
-  scene.environment = envTarget.texture;
-  scene.environmentIntensity = 0.32;
+type Disposable = { dispose: () => void };
 
-  const disposables: { dispose: () => void }[] = [envTarget, pmrem];
-  const own = <T extends { dispose: () => void }>(thing: T) => (disposables.push(thing), thing);
+function buildScene(renderer: THREE.WebGLRenderer, disposables: Disposable[]) {
+  const own = <T extends Disposable>(thing: T) => (disposables.push(thing), thing);
+  const scene = new THREE.Scene();
+  const pmrem = own(new THREE.PMREMGenerator(renderer));
+  const room = new RoomEnvironment();
+  try {
+    scene.environment = own(pmrem.fromScene(room, 0.04)).texture;
+  } finally {
+    room.dispose();
+  }
+  scene.environmentIntensity = 0.32;
 
   const board = new THREE.Group();
   scene.add(board);
@@ -266,7 +268,7 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   });
 
   // Soft key light from the upper left, cool fill and violet underglow.
-  const key = new THREE.DirectionalLight('#ffffff', 1.6);
+  const key = own(new THREE.DirectionalLight('#ffffff', 1.6));
   key.position.set(-6, 13, 7);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -278,30 +280,14 @@ function buildScene(renderer: THREE.WebGLRenderer) {
   key.shadow.normalBias = 0.02;
   key.shadow.radius = 4;
   scene.add(key);
-  const fill = new THREE.DirectionalLight('#c9d4ff', 0.35);
+  const fill = own(new THREE.DirectionalLight('#c9d4ff', 0.35));
   fill.position.set(8, 5, 6);
   scene.add(fill);
-  const under = new THREE.PointLight(UNDERGLOW, 18, 22, 1.6);
+  const under = own(new THREE.PointLight(UNDERGLOW, 18, 22, 1.6));
   under.position.set(0, -2.2, 4.2);
   scene.add(under);
 
-  return {
-    scene,
-    board,
-    keys,
-    ledMaterial,
-    under,
-    dispose: () => {
-      scene.environment = null;
-      key.shadow.map?.dispose();
-      key.shadow.mapPass?.dispose();
-      key.shadow.dispose();
-      key.dispose();
-      fill.dispose();
-      under.dispose();
-      disposables.forEach((thing) => thing.dispose());
-    },
-  };
+  return { scene, board, keys, ledMaterial, under };
 }
 
 const RELEASES = ['pointerup', 'pointercancel', 'pointerleave'] as const;
@@ -331,31 +317,44 @@ export default function Keyboard3D({
   const state = useRef({ lit, live, onKey, onUnavailable });
   state.current = { lit, live, onKey, onUnavailable };
 
+  const redraw = useRef<() => void>();
+  useEffect(() => { redraw.current?.(); }, [lit, live]);
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    let cancelled = false;
-    let cleanup = () => {};
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const disposables: Disposable[] = [];
+    const cleanup = () => {
+      redraw.current = undefined;
+      listeners.abort();
+      for (const resource of disposables.reverse()) resource.dispose();
+      disposables.length = 0;
+    };
 
     const start = async () => {
       // Legends are drawn into textures, so the font has to be ready first.
       await Promise.all([document.fonts.load('600 40px Inter'), document.fonts.load('700 40px Inter')]).catch(() => {});
-      if (cancelled) return;
+      if (signal.aborted) return;
 
-      let renderer: THREE.WebGLRenderer;
-      try {
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-      } catch {
-        state.current.onUnavailable?.();
-        return;
-      }
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('webgl2', { antialias: true, alpha: true, powerPreference: 'high-performance' });
+      if (!context) return state.current.onUnavailable?.();
+      disposables.push({
+        dispose() {
+          if (!context.isContextLost()) context.getExtension('WEBGL_lose_context')?.loseContext();
+          canvas.remove();
+        },
+      });
+      const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true });
+      disposables.push(renderer);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NeutralToneMapping;
       renderer.toneMappingExposure = 0.95;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      const canvas = renderer.domElement;
       canvas.style.touchAction = 'pan-y pinch-zoom';
       canvas.style.display = 'block';
       canvas.style.width = '100%';
@@ -363,7 +362,7 @@ export default function Keyboard3D({
       canvas.setAttribute('aria-hidden', 'true');
       host.appendChild(canvas);
 
-      const { scene, board, keys, ledMaterial, under, dispose } = buildScene(renderer);
+      const { scene, board, keys, ledMaterial, under } = buildScene(renderer, disposables);
       const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
       const target = new THREE.Vector3(0, 0.3, 0.35);
 
@@ -384,10 +383,14 @@ export default function Keyboard3D({
         camera.updateProjectionMatrix();
       };
       fit();
-      const resize = new ResizeObserver(fit);
+      const resize = new ResizeObserver(() => {
+        fit();
+        run();
+      });
+      signal.addEventListener('abort', () => resize.disconnect());
       resize.observe(host);
 
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const finePointer = window.matchMedia('(pointer: fine)').matches;
 
       // Pointer: the board leans toward it, the key under it is highlighted, and a click types it.
@@ -414,11 +417,13 @@ export default function Keyboard3D({
           return;
         }
         pendingHover = { x: event.clientX, y: event.clientY };
+        run();
       };
       const onLeave = () => {
         pendingHover = null;
         hovered = null;
         canvas.style.cursor = '';
+        run();
       };
       // The key stays down until it's let go. A mouse types on the way down. A touch types on
       // release, because a browser scroll cancels the touch instead of releasing it.
@@ -429,6 +434,7 @@ export default function Keyboard3D({
           state.current.onKey?.(held.key);
         }
         held = undefined;
+        run();
       };
       const onDown = (event: PointerEvent) => {
         if (!state.current.onKey || event.defaultPrevented || event.isPrimary === false || event.button !== 0) return;
@@ -438,19 +444,25 @@ export default function Keyboard3D({
         if (hit) {
           event.preventDefault();
           held = { pointerId: event.pointerId, key: hit.id, x: event.clientX, y: event.clientY };
+          run();
           if (event.pointerType !== 'touch') state.current.onKey(hit.id);
         }
       };
       const onWindowMove = (event: PointerEvent) => {
-        if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
+        if (motion.matches || window.innerWidth <= 0 || window.innerHeight <= 0) return;
         lean.tx = (event.clientX / window.innerWidth - 0.5) * 2;
         lean.ty = (event.clientY / window.innerHeight - 0.5) * 2;
       };
-      canvas.addEventListener('pointermove', onMove);
-      canvas.addEventListener('pointerleave', onLeave);
-      canvas.addEventListener('pointerdown', onDown);
-      for (const type of RELEASES) canvas.addEventListener(type, release);
-      if (finePointer && !reduceMotion) window.addEventListener('pointermove', onWindowMove);
+      const clearPress = () => {
+        held = undefined;
+        onLeave();
+      };
+      window.addEventListener('blur', clearPress, { signal });
+      canvas.addEventListener('pointermove', onMove, { signal });
+      canvas.addEventListener('pointerleave', onLeave, { signal });
+      canvas.addEventListener('pointerdown', onDown, { signal });
+      for (const type of RELEASES) canvas.addEventListener(type, release, { signal });
+      if (finePointer) window.addEventListener('pointermove', onWindowMove, { signal });
 
       // Only draw while the board is on screen and the tab is visible.
       let raf = 0;
@@ -460,10 +472,11 @@ export default function Keyboard3D({
       const tick = (now: number) => {
         raf = 0;
         if (contextLost || !inView || document.hidden) return;
-        raf = requestAnimationFrame(tick);
+        const reduceMotion = motion.matches;
+        if (!reduceMotion) raf = requestAnimationFrame(tick);
         const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
         last = now;
-        const ease = (rate: number) => 1 - Math.exp(-dt * rate);
+        const ease = (rate: number) => reduceMotion ? 1 : 1 - Math.exp(-dt * rate);
         const { lit: litKeys, live: isLive } = state.current;
 
         if (pendingHover) {
@@ -473,6 +486,7 @@ export default function Keyboard3D({
           canvas.style.cursor = hovered ? 'pointer' : '';
         }
 
+        if (reduceMotion) lean.tx = lean.ty = 0;
         lean.x += (lean.tx - lean.x) * ease(3);
         lean.y += (lean.ty - lean.y) * ease(3);
         board.rotation.y = BASE_YAW + lean.x * 0.07;
@@ -494,7 +508,7 @@ export default function Keyboard3D({
         renderer.render(scene, camera);
       };
       const run = () => {
-        if (raf || contextLost || document.hidden) return;
+        if (raf || signal.aborted || !inView || contextLost || document.hidden) return;
         last = performance.now();
         raf = requestAnimationFrame(tick);
       };
@@ -515,38 +529,27 @@ export default function Keyboard3D({
         stop();
         state.current.onUnavailable?.();
       };
-      const onVisibilityChange = () => syncLoop();
-      canvas.addEventListener('webglcontextlost', onContextLost);
-      document.addEventListener('visibilitychange', onVisibilityChange);
+      redraw.current = run;
+      motion.addEventListener('change', run, { signal });
+      canvas.addEventListener('webglcontextlost', onContextLost, { signal });
+      document.addEventListener('visibilitychange', syncLoop, { signal });
       const visibility = new IntersectionObserver(([entry]) => {
         inView = entry.isIntersecting;
         syncLoop();
       });
-      visibility.observe(host);
-      if (!document.hidden) renderer.render(scene, camera);
-
-      cleanup = () => {
+      signal.addEventListener('abort', () => {
         stop();
         visibility.disconnect();
-        resize.disconnect();
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        canvas.removeEventListener('webglcontextlost', onContextLost);
-        canvas.removeEventListener('pointermove', onMove);
-        canvas.removeEventListener('pointerleave', onLeave);
-        canvas.removeEventListener('pointerdown', onDown);
-        for (const type of RELEASES) canvas.removeEventListener(type, release);
-        window.removeEventListener('pointermove', onWindowMove);
-        dispose();
-        renderer.dispose();
-        canvas.remove();
-      };
+      });
+      visibility.observe(host);
+      if (!document.hidden) renderer.render(scene, camera);
     };
 
-    start();
-    return () => {
-      cancelled = true;
+    void start().catch(() => {
       cleanup();
-    };
+      state.current.onUnavailable?.();
+    });
+    return cleanup;
   }, []);
 
   return <div ref={hostRef} className={className} />;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SOUNDS as NAMED } from '../data/sounds';
 import { RUN_MS, SAMPLE_RATE, synthesizeRun } from '../lib/acoustics';
-import { playKey, setAmbientOn, useAmbient } from '../lib/ambient';
+import { closeKeys, playKey, setAmbientOn, useAmbient } from '../lib/ambient';
 import { DotWave, Keycap } from '../system';
 import { computeWaveformPeaks } from '../system/useWaveform';
 
@@ -20,6 +20,9 @@ type Sound = (typeof SOUNDS)[number];
 export function SoundPicker({ value, onPick }: { value?: string; onPick: (name: string) => void }) {
   const { on } = useAmbient();
   const [playing, setPlaying] = useState<{ sound: Sound; at: number }>();
+
+  useEffect(() => closeKeys, []);
+  useEffect(() => { if (!on) setPlaying(undefined); }, [on]);
 
   // LEDs step along the wave while it plays, then go out.
   useEffect(() => {

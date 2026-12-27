@@ -16,7 +16,6 @@ export type AmbientState = {
 };
 
 function readSavedVolume(): number {
-  if (typeof localStorage === 'undefined') return DEFAULT_VOLUME;
   try {
     const raw = localStorage.getItem(VOLUME_KEY);
     if (raw === null) return DEFAULT_VOLUME;
@@ -30,7 +29,6 @@ function readSavedVolume(): number {
 }
 
 function writeSavedVolume(volume: number) {
-  if (typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(VOLUME_KEY, String(volume));
   } catch {
@@ -46,6 +44,7 @@ let state: AmbientState = {
 const listeners = new Set<() => void>();
 let audio: HTMLAudioElement | null = null;
 let musicOn = false;
+let ducked = false;
 let keys: { context: AudioContext; output: GainNode } | undefined;
 let run: AudioBufferSourceNode | undefined;
 let fadeFrame = 0;
@@ -53,8 +52,17 @@ let playRequestId = 0;
 
 function emit(next: Partial<AmbientState>) {
   state = { ...state, ...next };
-  if (keys) keys.output.gain.setTargetAtTime(state.on ? state.volume / 100 : 0, keys.context.currentTime, 0.003);
+  if (!state.on) closeKeys();
+  else if (keys) keys.output.gain.setTargetAtTime(state.volume / 100, keys.context.currentTime, 0.003);
   listeners.forEach((listener) => listener());
+}
+
+export function closeKeys() {
+  if (!keys) return;
+  keys.output.disconnect();
+  void keys.context.close().catch(() => {});
+  keys = undefined;
+  run = undefined;
 }
 
 /**
@@ -65,18 +73,24 @@ function emit(next: Partial<AmbientState>) {
 export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, isRun = false) {
   if (!state.on || typeof AudioContext === 'undefined') return;
   if (!keys) {
+    let context: AudioContext | undefined;
     try {
-      const context = new AudioContext();
+      context = new AudioContext();
       const output = context.createGain();
       output.gain.value = state.volume / 100;
       output.connect(context.destination);
       keys = { context, output };
     } catch {
+      void context?.close().catch(() => {});
       return;
     }
   }
   const { context, output } = keys;
-  if (context.state === 'suspended') void context.resume().catch(() => {});
+  if (context.state !== 'running') {
+    void context.resume().catch(() => {
+      if (keys?.context === context) closeKeys();
+    });
+  }
   const source = context.createBufferSource();
   source.buffer = context.createBuffer(1, samples.length, sampleRate);
   source.buffer.copyToChannel(samples, 0);
@@ -85,6 +99,7 @@ export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, 
   if (isRun) {
     run?.stop();
     run = source;
+    source.onended = () => { if (run === source) run = undefined; };
   }
   source.start();
   return (context.baseLatency + (context.outputLatency || 0)) * 1000;
@@ -114,7 +129,7 @@ function fadeTo(target: number, then?: () => void) {
   fadeFrame = requestAnimationFrame(step);
 }
 
-const gain = (volume: number) => (volume / 100) * MAX_GAIN;
+const gain = (volume: number) => (volume / 100) * MAX_GAIN * (ducked ? 0.15 : 1);
 
 export function setAmbientOn(on: boolean, withMusic = true) {
   if (on === state.on) return;
@@ -171,9 +186,9 @@ export function setAmbientVolume(volume: number) {
 }
 
 /** Quiets the ambient music while something else is playing (e.g. a sound test), then restores it. */
-export function duckAmbient(ducked: boolean) {
-  if (!musicOn || !audio) return;
-  fadeTo(ducked ? gain(state.volume) * 0.15 : gain(state.volume));
+export function duckAmbient(quiet: boolean) {
+  ducked = quiet;
+  if (musicOn) fadeTo(gain(state.volume));
 }
 
 function subscribe(listener: () => void) {

@@ -71,6 +71,10 @@ export function RequestBuilder({ sound }: { sound?: string }) {
   const [notes, setNotes] = useState('');
   const [copied, setCopied] = useState<false | 'done' | 'blocked'>(false);
 
+  useEffect(() => {
+    setChoices((current) => current.sound === sound ? current : { ...current, sound });
+  }, [sound]);
+
   const subject = summary(choices);
   const led = headline(choices);
   // Fit longer combinations without moving the keys below the display.

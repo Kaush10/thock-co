@@ -267,9 +267,28 @@ test('leaving the home keyboard releases WebGL and key audio', async (t) => {
 
 test('context loss keeps the composer usable with touch and keyboard', async (t) => {
   const page = await visit(t, '/');
+  await page.evaluate(() => {
+    // Queue loss immediately ahead of the keyboard's first frame. Both callbacks
+    // run in the same frame, before the browser delivers webglcontextlost.
+    window.IntersectionObserver = class extends IntersectionObserver {
+      constructor(callback, options) {
+        super((entries, observer) => {
+          const entry = entries.at(-1);
+          const canvas = entry.target.querySelector(':scope > canvas');
+          if (entry.isIntersecting && canvas) {
+            requestAnimationFrame(() => {
+              const gl = canvas.getContext('webgl2');
+              gl.getExtension('WEBGL_lose_context').loseContext();
+              window.lostBeforeDraw = gl.isContextLost();
+            });
+          }
+          callback(entries, observer);
+        }, options);
+      }
+    };
+  });
   await button(page, 'say hi').click();
-  const canvas = page.locator('main canvas');
-  await canvas.evaluate((el) => el.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await page.waitForFunction(() => window.lostBeforeDraw);
   const board = page.locator('main .board');
   await button(board, 'A').tap();
   await button(board, 'S').press('Enter');

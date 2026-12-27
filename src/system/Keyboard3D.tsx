@@ -526,6 +526,7 @@ export default function Keyboard3D({
       let lastW = 0;
       let lastH = 0;
       const fit = () => {
+        if (context.isContextLost()) return false;
         const width = host.clientWidth;
         const height = host.clientHeight;
         if (!width || !height || (width === lastW && height === lastH)) return false;
@@ -544,13 +545,6 @@ export default function Keyboard3D({
         camera.updateProjectionMatrix();
         return true;
       };
-      fit();
-      const resize = new ResizeObserver(() => {
-        if (fit()) run();
-      });
-      signal.addEventListener('abort', () => resize.disconnect());
-      resize.observe(host);
-
       const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const finePointer = window.matchMedia('(pointer: fine)').matches;
 
@@ -621,7 +615,8 @@ export default function Keyboard3D({
       let raf = 0;
       let last = performance.now();
       let inView = false;
-      let contextLost = false;
+      // Loss is immediate, but webglcontextlost can arrive after a queued frame.
+      const canDraw = () => inView && !document.hidden && !signal.aborted && !context.isContextLost();
       const onWindowMove = (event: PointerEvent) => {
         if (!inView || document.hidden || motion.matches || window.innerWidth <= 0 || window.innerHeight <= 0) return;
         lean.tx = (event.clientX / window.innerWidth - 0.5) * 2;
@@ -640,7 +635,7 @@ export default function Keyboard3D({
 
       const tick = (now: number) => {
         raf = 0;
-        if (contextLost || !inView || document.hidden) return;
+        if (!canDraw()) return;
         const reduceMotion = motion.matches;
         if (!reduceMotion) raf = requestAnimationFrame(tick);
         const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -686,40 +681,40 @@ export default function Keyboard3D({
 
         renderer.render(scene, camera);
       };
-      const run = () => {
-        if (raf || signal.aborted || !inView || contextLost || document.hidden) return;
-        last = performance.now();
-        raf = requestAnimationFrame(tick);
-      };
       const stop = () => {
         cancelAnimationFrame(raf);
         raf = 0;
       };
-      const syncLoop = () => {
-        if (inView && !document.hidden && !contextLost) {
-          run();
-        } else {
-          stop();
-        }
+      const run = () => {
+        if (!canDraw()) return stop();
+        if (raf) return;
+        last = performance.now();
+        raf = requestAnimationFrame(tick);
       };
       const onContextLost = (event: Event) => {
         event.preventDefault();
-        contextLost = true;
         stop();
         state.current.onUnavailable?.();
       };
       redraw.current = run;
       const unwatch = watchPixelRatio((ratio) => {
+        if (context.isContextLost()) return;
         renderer.setPixelRatio(ratio);
         run();
       });
       signal.addEventListener('abort', unwatch);
+      fit();
+      const resize = new ResizeObserver(() => {
+        if (fit()) run();
+      });
+      signal.addEventListener('abort', () => resize.disconnect());
+      resize.observe(host);
       motion.addEventListener('change', run, { signal });
       canvas.addEventListener('webglcontextlost', onContextLost, { signal });
-      document.addEventListener('visibilitychange', syncLoop, { signal });
+      document.addEventListener('visibilitychange', run, { signal });
       const visibility = new IntersectionObserver((entries) => {
         inView = entries[entries.length - 1].isIntersecting;
-        syncLoop();
+        run();
       });
       signal.addEventListener('abort', () => {
         stop();

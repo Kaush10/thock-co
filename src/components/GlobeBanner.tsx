@@ -70,7 +70,7 @@ export default function GlobeBanner() {
     } catch {
       return;
     }
-    renderer.setPixelRatio(2);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(SIZE, SIZE);
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1.1, 1.1, 1.1, -1.1, 0, 3);
@@ -94,6 +94,7 @@ export default function GlobeBanner() {
       sync();
     });
     const geometry = new THREE.IcosahedronGeometry(1, 22);
+    const sphereGeometry = new THREE.SphereGeometry(1, 24, 16);
     const material = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
@@ -105,7 +106,7 @@ export default function GlobeBanner() {
       },
       transparent: true,
     });
-    const globe = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+    const globe = new THREE.Mesh(sphereGeometry, new THREE.MeshBasicMaterial({
       color: 0x222222, transparent: true, opacity: 0.05,
     }));
     scene.add(new THREE.Points(geometry, material), globe);
@@ -119,18 +120,22 @@ export default function GlobeBanner() {
     scene.add(dot, halo);
 
     // Only raycast on a click. Dragging the globe is handled by OrbitControls.
+    const pointer = new THREE.Vector2();
+    const ray = new THREE.Raycaster();
+    const hits: THREE.Intersection[] = [];
     let clickedAt: number | undefined;
     const ripple = (event: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
-      const point = new THREE.Vector2(
+      if (rect.width <= 0 || rect.height <= 0) return;
+      pointer.set(
         ((event.clientX - rect.left) / rect.width) * 2 - 1,
         1 - ((event.clientY - rect.top) / rect.height) * 2,
       );
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(point, camera);
-      const [hit] = ray.intersectObject(globe);
-      if (!hit) return;
-      material.uniforms.u_pointer.value.copy(hit.point);
+      ray.setFromCamera(pointer, camera);
+      hits.length = 0;
+      ray.intersectObject(globe, false, hits);
+      if (!hits.length) return;
+      material.uniforms.u_pointer.value.copy(hits[0].point);
       clickedAt = performance.now();
     };
 
@@ -146,6 +151,7 @@ export default function GlobeBanner() {
     }
     function sync() {
       cancelAnimationFrame(frame);
+      frame = 0;
       if (!ready || !inView || document.hidden) return;
       if (motion) frame = requestAnimationFrame(animate);
       else draw();
@@ -155,7 +161,11 @@ export default function GlobeBanner() {
       sync();
     });
     observer.observe(canvas);
-    const onContextLost = () => cancelAnimationFrame(frame);
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
     canvas.addEventListener('webglcontextlost', onContextLost);
     canvas.addEventListener('webglcontextrestored', sync);
     document.addEventListener('visibilitychange', sync);
@@ -173,6 +183,7 @@ export default function GlobeBanner() {
       controls.removeEventListener('change', draw);
       controls.dispose();
       geometry.dispose();
+      sphereGeometry.dispose();
       globe.material.dispose();
       material.dispose();
       for (const marker of [dot, halo]) {
@@ -180,7 +191,9 @@ export default function GlobeBanner() {
         marker.material.dispose();
       }
       texture.dispose();
+      const gl = renderer.getContext();
       renderer.dispose();
+      if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
   }, []);
 

@@ -158,7 +158,7 @@ export function MessageComposer() {
           setNear(true);
           preload?.disconnect();
         }
-      }, { rootMargin: '100% 0px' });
+      }, { rootMargin: '250px 0px' });
       preload.observe(section);
     } else {
       setNear(true);

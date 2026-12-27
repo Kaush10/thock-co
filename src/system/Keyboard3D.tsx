@@ -36,6 +36,8 @@ const BOARD_W = 16;
 const BOARD_D = 5;
 const PRESS_DEPTH = 0.2; // full travel: 4 mm on a 19 mm pitch
 const LEGEND_PX = 220; // texture pixels per unit
+const ATLAS_WIDTH = 2048;
+const ATLAS_BLEED = 4;
 
 type Ring = [number, number, number][]; // x, y, z
 
@@ -117,48 +119,179 @@ function capGeometry(units: number, row: number) {
   return { geometry, tw, td };
 }
 
-/** The cap's top face as a texture: its colour, with the legend printed top-left. */
-function legendTexture(
-  key: { legend: string; shift?: string; align?: 'corner' | 'center' },
-  variant: Variant,
-  tw: number,
-  td: number,
-  anisotropy: number,
-) {
+type KeyPlacement = {
+  spec: { id: string; legend: string; shift?: string; align?: 'corner' | 'center'; variant?: Variant; units?: number };
+  variant: Variant;
+  units: number;
+  row: number;
+  x: number;
+  z: number;
+  keyIndex: number;
+  geometry: THREE.BufferGeometry;
+  tw: number;
+  td: number;
+  cellX: number;
+  cellY: number;
+  cellW: number;
+  cellH: number;
+};
+
+/** Packs every cap's legend onto one canvas texture atlas with a face-color bleed margin. */
+function buildLegendAtlas(placements: KeyPlacement[], anisotropy: number) {
+  let cursorX = 0;
+  let cursorY = 0;
+  let rowHeight = 0;
+  for (const item of placements) {
+    const cellW = Math.round(item.tw * LEGEND_PX);
+    const cellH = Math.round(item.td * LEGEND_PX);
+    const slotW = cellW + ATLAS_BLEED * 2;
+    const slotH = cellH + ATLAS_BLEED * 2;
+    if (cursorX + slotW > ATLAS_WIDTH) {
+      cursorX = 0;
+      cursorY += rowHeight;
+      rowHeight = 0;
+    }
+    item.cellX = cursorX + ATLAS_BLEED;
+    item.cellY = cursorY + ATLAS_BLEED;
+    item.cellW = cellW;
+    item.cellH = cellH;
+    cursorX += slotW;
+    if (slotH > rowHeight) rowHeight = slotH;
+  }
+
+  const atlasHeight = Math.max(64, Math.ceil((cursorY + rowHeight) / 64) * 64);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(tw * LEGEND_PX);
-  canvas.height = Math.round(td * LEGEND_PX);
+  canvas.width = ATLAS_WIDTH;
+  canvas.height = atlasHeight;
   const ctx = canvas.getContext('2d')!;
-  const { face, ink } = CAP[variant];
-  ctx.fillStyle = face;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = ink;
-  ctx.textBaseline = 'top';
   const pad = 0.12 * LEGEND_PX;
   const font = (weight: number, size: number) =>
     `${weight} ${Math.round(size * LEGEND_PX)}px Inter, "Helvetica Neue", Arial, sans-serif`;
 
-  if (key.shift) {
-    ctx.font = font(600, 0.2);
-    ctx.fillText(key.shift, pad, pad);
-    ctx.fillText(key.legend, pad, pad + 0.21 * LEGEND_PX);
-  } else if (key.align === 'center') {
-    ctx.font = font(600, 0.3);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(key.legend, canvas.width / 2, canvas.height / 2);
-  } else if (key.legend.length > 1) {
-    ctx.font = font(600, 0.16);
-    ctx.fillText(key.legend, pad, pad, canvas.width - 2 * pad);
-  } else if (key.legend) {
-    ctx.font = font(700, 0.34);
-    ctx.fillText(key.legend, pad, pad);
+  for (const item of placements) {
+    const { face, ink } = CAP[item.variant];
+    const { cellX, cellY, cellW, cellH, spec } = item;
+    ctx.fillStyle = face;
+    ctx.fillRect(cellX - ATLAS_BLEED, cellY - ATLAS_BLEED, cellW + ATLAS_BLEED * 2, cellH + ATLAS_BLEED * 2);
+    ctx.fillStyle = ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    if (spec.shift) {
+      ctx.font = font(600, 0.2);
+      ctx.fillText(spec.shift, cellX + pad, cellY + pad);
+      ctx.fillText(spec.legend, cellX + pad, cellY + pad + 0.21 * LEGEND_PX);
+    } else if (spec.align === 'center') {
+      ctx.font = font(600, 0.3);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(spec.legend, cellX + cellW / 2, cellY + cellH / 2);
+    } else if (spec.legend.length > 1) {
+      ctx.font = font(600, 0.16);
+      ctx.fillText(spec.legend, cellX + pad, cellY + pad, cellW - 2 * pad);
+    } else if (spec.legend) {
+      ctx.font = font(700, 0.34);
+      ctx.fillText(spec.legend, cellX + pad, cellY + pad);
+    }
   }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = anisotropy;
-  return texture;
+  return { texture, atlasWidth: ATLAS_WIDTH, atlasHeight };
+}
+
+/** Merges a batch of keycaps into one BufferGeometry with atlas UVs and per-vertex key index. */
+function mergeKeyBatch(items: KeyPlacement[], atlasWidth: number, atlasHeight: number) {
+  let vertexTotal = 0;
+  let indexTotal = 0;
+  for (const item of items) {
+    vertexTotal += item.geometry.getAttribute('position').count;
+    indexTotal += item.geometry.getIndex()!.count;
+  }
+
+  const positions = new Float32Array(vertexTotal * 3);
+  const normals = new Float32Array(vertexTotal * 3);
+  const uvs = new Float32Array(vertexTotal * 2);
+  const keyIndices = new Float32Array(vertexTotal);
+  const indices = new Uint32Array(indexTotal);
+
+  let vCursor = 0;
+  let iCursor = 0;
+  for (const item of items) {
+    const pos = item.geometry.getAttribute('position');
+    const norm = item.geometry.getAttribute('normal');
+    const uv = item.geometry.getAttribute('uv');
+    const idx = item.geometry.getIndex()!;
+    const u0 = item.cellX / atlasWidth;
+    const uSpan = item.cellW / atlasWidth;
+    const v0 = 1 - (item.cellY + item.cellH) / atlasHeight;
+    const vSpan = item.cellH / atlasHeight;
+
+    for (let i = 0; i < pos.count; i++) {
+      const v3 = (vCursor + i) * 3;
+      const v2 = (vCursor + i) * 2;
+      positions[v3] = pos.getX(i) + item.x;
+      positions[v3 + 1] = pos.getY(i) + PLATE_Y;
+      positions[v3 + 2] = pos.getZ(i) + item.z;
+      normals[v3] = norm.getX(i);
+      normals[v3 + 1] = norm.getY(i);
+      normals[v3 + 2] = norm.getZ(i);
+      uvs[v2] = u0 + uv.getX(i) * uSpan;
+      uvs[v2 + 1] = v0 + uv.getY(i) * vSpan;
+      keyIndices[vCursor + i] = item.keyIndex;
+    }
+    for (let i = 0; i < idx.count; i++) {
+      indices[iCursor + i] = idx.getX(i) + vCursor;
+    }
+    vCursor += pos.count;
+    iCursor += idx.count;
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setAttribute('aKeyIndex', new THREE.BufferAttribute(keyIndices, 1));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createKeyBatchMaterial(
+  atlas: THREE.CanvasTexture,
+  roughness: number,
+  keyState: THREE.Vector2[],
+  keyCount: number,
+) {
+  const material = new THREE.MeshStandardMaterial({
+    map: atlas,
+    roughness,
+    metalness: 0,
+    emissive: SIGNAL,
+    emissiveIntensity: 1,
+  });
+  material.customProgramCacheKey = () => `keycap-batch-${keyCount}`;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uKeyState = { value: keyState };
+    shader.vertexShader =
+      `attribute float aKeyIndex;\nuniform vec2 uKeyState[${keyCount}];\nvarying float vKeyGlow;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec2 keyState = uKeyState[int(aKeyIndex + 0.5)];
+        transformed.y -= keyState.x * ${PRESS_DEPTH.toFixed(4)};
+        vKeyGlow = keyState.y;`,
+      );
+    shader.fragmentShader =
+      `varying float vKeyGlow;\n` +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance = emissive * (vKeyGlow * 0.85);`,
+      );
+  };
+  return material;
 }
 
 function roundedShape(w: number, d: number, r: number, path: THREE.Path = new THREE.Shape()) {
@@ -178,7 +311,7 @@ function roundedShape(w: number, d: number, r: number, path: THREE.Path = new TH
 
 type KeyMesh = {
   id: string;
-  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  mesh?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   depth: number;
   glow: number;
 };
@@ -231,10 +364,10 @@ function buildScene(renderer: THREE.WebGLRenderer, disposables: Disposable[]) {
   led.position.set(outerW / 2 - 0.42, CASE_H + 0.05, -outerD / 2 + 0.25);
   board.add(led);
 
-
-  // Caps.
+  // Caps: merged into two draw calls (standard & signal roughness) sharing one legend atlas.
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
   const geometries = new Map<string, ReturnType<typeof capGeometry>>();
+  const placements: KeyPlacement[] = [];
   const keys: KeyMesh[] = [];
   LAYOUT_65.forEach((row, r) => {
     let x = -BOARD_W / 2;
@@ -242,30 +375,50 @@ function buildScene(renderer: THREE.WebGLRenderer, disposables: Disposable[]) {
       const units = spec.units ?? 1;
       const cacheKey = `${units}|${r}`;
       if (!geometries.has(cacheKey)) {
-        const built = capGeometry(units, r);
-        own(built.geometry);
-        geometries.set(cacheKey, built);
+        geometries.set(cacheKey, capGeometry(units, r));
       }
       const { geometry, tw, td } = geometries.get(cacheKey)!;
       const variant: Variant = spec.variant ?? 'light';
-      const material = own(
-        new THREE.MeshStandardMaterial({
-          map: own(legendTexture(spec, variant, tw, td, anisotropy)),
-          roughness: variant === 'signal' ? 0.48 : 0.58,
-          metalness: 0,
-          emissive: SIGNAL,
-          emissiveIntensity: 0,
-        }),
-      );
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(x + units / 2, PLATE_Y, r - (BOARD_D - 1) / 2);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      board.add(mesh);
-      keys.push({ id: spec.id, mesh, depth: 0, glow: 0 });
+      placements.push({
+        spec,
+        variant,
+        units,
+        row: r,
+        x: x + units / 2,
+        z: r - (BOARD_D - 1) / 2,
+        keyIndex: keys.length,
+        geometry,
+        tw,
+        td,
+        cellX: 0,
+        cellY: 0,
+        cellW: 0,
+        cellH: 0,
+      });
+      keys.push({ id: spec.id, depth: 0, glow: 0 });
       x += units;
     });
   });
+
+  const { texture: atlas, atlasWidth, atlasHeight } = buildLegendAtlas(placements, anisotropy);
+  own(atlas);
+  const keyState = Array.from({ length: keys.length }, () => new THREE.Vector2(0, 0));
+  const pickMeshes: THREE.Mesh[] = [];
+
+  for (const [items, roughness] of [
+    [placements.filter((p) => p.variant !== 'signal'), 0.58],
+    [placements.filter((p) => p.variant === 'signal'), 0.48],
+  ] as const) {
+    if (!items.length) continue;
+    const geometry = own(mergeKeyBatch(items, atlasWidth, atlasHeight));
+    const material = own(createKeyBatchMaterial(atlas, roughness, keyState, keys.length));
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    board.add(mesh);
+    pickMeshes.push(mesh);
+  }
+  for (const cached of geometries.values()) cached.geometry.dispose();
 
   // Soft key light from the upper left, cool fill and violet underglow.
   const key = own(new THREE.DirectionalLight('#ffffff', 1.6));
@@ -279,7 +432,8 @@ function buildScene(renderer: THREE.WebGLRenderer, disposables: Disposable[]) {
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.02;
   key.shadow.radius = 4;
-  scene.add(key);
+  // Mount the key light on the board so idle floating reuses the baked shadow map.
+  board.add(key, key.target);
   const fill = own(new THREE.DirectionalLight('#c9d4ff', 0.35));
   fill.position.set(8, 5, 6);
   scene.add(fill);
@@ -287,7 +441,7 @@ function buildScene(renderer: THREE.WebGLRenderer, disposables: Disposable[]) {
   under.position.set(0, -2.2, 4.2);
   scene.add(under);
 
-  return { scene, board, keys, ledMaterial, under };
+  return { scene, board, keys, pickMeshes, keyState, ledMaterial, under };
 }
 
 const RELEASES = ['pointerup', 'pointercancel', 'pointerleave'] as const;
@@ -355,6 +509,8 @@ export default function Keyboard3D({
       renderer.toneMappingExposure = 0.95;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
       canvas.style.touchAction = 'pan-y pinch-zoom';
       canvas.style.display = 'block';
       canvas.style.width = '100%';
@@ -362,14 +518,19 @@ export default function Keyboard3D({
       canvas.setAttribute('aria-hidden', 'true');
       host.appendChild(canvas);
 
-      const { scene, board, keys, ledMaterial, under } = buildScene(renderer, disposables);
+      const built = buildScene(renderer, disposables);
+      const { scene, board, keys, ledMaterial, under, keyState } = built;
       const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
       const target = new THREE.Vector3(0, 0.3, 0.35);
 
+      let lastW = 0;
+      let lastH = 0;
       const fit = () => {
         const width = host.clientWidth;
         const height = host.clientHeight;
-        if (!width || !height) return;
+        if (!width || !height || (width === lastW && height === lastH)) return false;
+        lastW = width;
+        lastH = height;
         renderer.setSize(width, height, false);
         const aspect = width / height;
         camera.aspect = aspect;
@@ -381,11 +542,11 @@ export default function Keyboard3D({
         camera.position.set(0, Math.sin(ELEVATION) * distance, Math.cos(ELEVATION) * distance).add(target);
         camera.lookAt(target);
         camera.updateProjectionMatrix();
+        return true;
       };
       fit();
       const resize = new ResizeObserver(() => {
-        fit();
-        run();
+        if (fit()) run();
       });
       signal.addEventListener('abort', () => resize.disconnect());
       resize.observe(host);
@@ -396,18 +557,26 @@ export default function Keyboard3D({
       // Pointer: the board leans toward it, the key under it is highlighted, and a click types it.
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2(2, 2);
+      const hits: THREE.Intersection[] = [];
       const lean = { x: 0, y: 0, tx: 0, ty: 0 };
       let hovered: KeyMesh | null = null;
       let pendingHover: { x: number; y: number } | null = null;
-      const meshes = keys.map((k) => k.mesh);
-      const keyByMesh = new Map<THREE.Object3D, KeyMesh>(keys.map((k) => [k.mesh, k]));
+      const pickMeshes: THREE.Object3D[] = built.pickMeshes ?? keys.flatMap((k) => (k.mesh ? [k.mesh] : []));
+      const keyByMesh = new Map<THREE.Object3D, KeyMesh>(keys.flatMap((k) => (k.mesh ? [[k.mesh, k] as const] : [])));
       const pick = (clientX: number, clientY: number) => {
         const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return null;
         pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
         raycaster.setFromCamera(pointer, camera);
-        const hit = raycaster.intersectObjects(meshes, false)[0];
-        return hit ? keyByMesh.get(hit.object) ?? null : null;
+        hits.length = 0;
+        const list = raycaster.intersectObjects(pickMeshes, false, hits) ?? hits;
+        const hit = list[0];
+        if (!hit) return null;
+        if (hit.face && hit.object instanceof THREE.Mesh) {
+          const indexAttr = hit.object.geometry.getAttribute('aKeyIndex');
+          if (indexAttr) return keys[Math.round(indexAttr.getX(hit.face.a))] ?? null;
+        }
+        return keyByMesh.get(hit.object) ?? null;
       };
       const onMove = (event: PointerEvent) => {
         if (!state.current.onKey) {
@@ -448,8 +617,13 @@ export default function Keyboard3D({
           if (event.pointerType !== 'touch') state.current.onKey(hit.id);
         }
       };
+      // Only draw while the board is on screen and the tab is visible.
+      let raf = 0;
+      let last = performance.now();
+      let inView = false;
+      let contextLost = false;
       const onWindowMove = (event: PointerEvent) => {
-        if (motion.matches || window.innerWidth <= 0 || window.innerHeight <= 0) return;
+        if (!inView || document.hidden || motion.matches || window.innerWidth <= 0 || window.innerHeight <= 0) return;
         lean.tx = (event.clientX / window.innerWidth - 0.5) * 2;
         lean.ty = (event.clientY / window.innerHeight - 0.5) * 2;
       };
@@ -464,11 +638,6 @@ export default function Keyboard3D({
       for (const type of RELEASES) canvas.addEventListener(type, release, { signal });
       if (finePointer) window.addEventListener('pointermove', onWindowMove, { signal });
 
-      // Only draw while the board is on screen and the tab is visible.
-      let raf = 0;
-      let last = performance.now();
-      let inView = false;
-      let contextLost = false;
       const tick = (now: number) => {
         raf = 0;
         if (contextLost || !inView || document.hidden) return;
@@ -476,7 +645,12 @@ export default function Keyboard3D({
         if (!reduceMotion) raf = requestAnimationFrame(tick);
         const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
         last = now;
-        const ease = (rate: number) => reduceMotion ? 1 : 1 - Math.exp(-dt * rate);
+        const ease = (rate: number) => (reduceMotion ? 1 : 1 - Math.exp(-dt * rate));
+        const easeLean = ease(3);
+        const easeDepthDown = ease(60);
+        const easeDepthUp = ease(26);
+        const easeGlowDown = ease(40);
+        const easeGlowUp = ease(8);
         const { lit: litKeys, live: isLive } = state.current;
 
         if (pendingHover) {
@@ -487,18 +661,23 @@ export default function Keyboard3D({
         }
 
         if (reduceMotion) lean.tx = lean.ty = 0;
-        lean.x += (lean.tx - lean.x) * ease(3);
-        lean.y += (lean.ty - lean.y) * ease(3);
+        lean.x += (lean.tx - lean.x) * easeLean;
+        lean.y += (lean.ty - lean.y) * easeLean;
         board.rotation.y = BASE_YAW + lean.x * 0.07;
         board.rotation.x = lean.y * 0.035;
         board.position.y = reduceMotion ? 0 : Math.sin((now / 1000) * ((Math.PI * 2) / 6)) * 0.14;
 
-        for (const k of keys) {
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
           const down = litKeys.has(k.id) || held?.key === k.id;
-          k.depth += ((down ? 1 : 0) - k.depth) * ease(down ? 60 : 26);
-          k.glow += ((down ? 1 : k === hovered ? 0.38 : 0) - k.glow) * ease(down ? 40 : 8);
-          k.mesh.position.y = PLATE_Y - k.depth * PRESS_DEPTH;
-          k.mesh.material.emissiveIntensity = k.glow * 0.85;
+          k.depth += ((down ? 1 : 0) - k.depth) * (down ? easeDepthDown : easeDepthUp);
+          k.glow += ((down ? 1 : k === hovered ? 0.38 : 0) - k.glow) * (down ? easeGlowDown : easeGlowUp);
+          if (keyState) {
+            keyState[i].set(k.depth, k.glow);
+          } else if (k.mesh) {
+            k.mesh.position.y = PLATE_Y - k.depth * PRESS_DEPTH;
+            k.mesh.material.emissiveIntensity = k.glow * 0.85;
+          }
         }
 
         const liveness = isLive ? 1 : 0;
@@ -542,7 +721,6 @@ export default function Keyboard3D({
         visibility.disconnect();
       });
       visibility.observe(host);
-      if (!document.hidden) renderer.render(scene, camera);
     };
 
     void start().catch(() => {

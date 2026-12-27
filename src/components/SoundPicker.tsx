@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SOUNDS as NAMED } from '../data/sounds';
 import { RUN_MS, SAMPLE_RATE, synthesizeRun } from '../lib/acoustics';
 import { closeKeys, playKey, setAmbientOn, useAmbient } from '../lib/ambient';
@@ -8,18 +8,26 @@ import { computeWaveformPeaks } from '../system/useWaveform';
 const COLUMNS = 48;
 const LED_STEP_MS = 70;
 
-/** Each sound, typed on the board that has it. */
-export const SOUNDS = NAMED.map((sound) => {
-  const samples = synthesizeRun(sound.board.sound);
-  return { ...sound, samples, wave: computeWaveformPeaks(samples, COLUMNS) };
-});
+export { NAMED as SOUNDS };
 
-type Sound = (typeof SOUNDS)[number];
+type SynthesizedSound = (typeof NAMED)[number] & {
+  samples: Float32Array<ArrayBuffer>;
+  wave: number[];
+};
+
+let cachedSounds: SynthesizedSound[] | undefined;
+function getSynthesizedSounds(): SynthesizedSound[] {
+  return (cachedSounds ??= NAMED.map((sound) => {
+    const samples = synthesizeRun(sound.board.sound);
+    return { ...sound, samples, wave: computeWaveformPeaks(samples, COLUMNS) };
+  }));
+}
 
 /** Pick a sound, and hear any of them typed on a real board first. */
 export function SoundPicker({ value, onPick }: { value?: string; onPick: (name: string) => void }) {
+  const sounds = useMemo(getSynthesizedSounds, []);
   const { on } = useAmbient();
-  const [playing, setPlaying] = useState<{ sound: Sound; at: number }>();
+  const [playing, setPlaying] = useState<{ sound: SynthesizedSound; at: number }>();
 
   useEffect(() => closeKeys, []);
   useEffect(() => { if (!on) setPlaying(undefined); }, [on]);
@@ -34,7 +42,7 @@ export function SoundPicker({ value, onPick }: { value?: string; onPick: (name: 
     return () => clearTimeout(timer);
   }, [playing]);
 
-  const hear = (sound: Sound) => {
+  const hear = (sound: SynthesizedSound) => {
     setAmbientOn(true, false);
     playKey(sound.samples, SAMPLE_RATE, true);
     setPlaying({ sound, at: LED_STEP_MS });
@@ -53,7 +61,7 @@ export function SoundPicker({ value, onPick }: { value?: string; onPick: (name: 
 
   return (
     <div role="group" aria-label="sound" className="grid gap-3">
-      {SOUNDS.map((sound) => {
+      {sounds.map((sound) => {
         const live = on && playing?.sound === sound;
         return (
           <div key={sound.name} className="grid grid-cols-[5.25rem_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[6.5rem_minmax(0,1fr)_auto] sm:gap-4">

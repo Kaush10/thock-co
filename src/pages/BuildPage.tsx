@@ -65,13 +65,28 @@ export function shouldIgnoreBuildKeyNavigation(event: BuildKeyEventLike): boolea
 
 function FullPhoto({ src, title }: { src: string; title: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label="expand photo" className="absolute inset-0 cursor-zoom-in focus-visible:-outline-offset-4" onClick={() => dialog.current?.showModal()}>
+      <button
+        type="button"
+        aria-label="expand photo"
+        className="absolute inset-0 cursor-zoom-in focus-visible:-outline-offset-4"
+        onClick={() => {
+          setOpen(true);
+          dialog.current?.showModal();
+        }}
+      >
         <span className="round absolute bottom-4 right-4" aria-hidden>⤢</span>
       </button>
-      <dialog ref={dialog} aria-label={title} className="m-auto bg-transparent backdrop:bg-black/95" onClick={() => dialog.current?.close()}>
-        <img alt={title} src={src} className="max-h-[90svh] cursor-zoom-out object-contain" />
+      <dialog
+        ref={dialog}
+        aria-label={title}
+        className="m-auto bg-transparent backdrop:bg-black/95"
+        onClick={() => dialog.current?.close()}
+        onClose={() => setOpen(false)}
+      >
+        {open && <img alt={title} src={src} className="max-h-[90svh] cursor-zoom-out object-contain" />}
         <button type="button" className="round fixed right-5 top-5 text-xl" aria-label="close photo">×</button>
       </dialog>
     </>

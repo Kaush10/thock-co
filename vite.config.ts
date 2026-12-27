@@ -84,12 +84,23 @@ function routeFiles(): Plugin {
     },
     closeBundle() {
       const html = readFileSync(join(outDir, "index.html"), "utf8");
+      const assetsDir = join(outDir, "assets");
+      const interFont = existsSync(assetsDir)
+        ? readdirSync(assetsDir).find((file) => /^Inter-.*\.woff2$/i.test(file))
+        : undefined;
+      const fontPreload = interFont
+        ? `<link rel="preload" href="/assets/${escape(interFont)}" as="font" type="font/woff2" crossorigin />`
+        : "";
+      const injectHead = (doc: string, tag: string) =>
+        tag
+          ? doc.replace(/([ \t]*)<\/head>/i, (_match, indent: string) => `${indent}  ${tag}\n${indent}</head>`)
+          : doc;
       for (const path of allPaths()) {
         const file = path === "/" ? join(outDir, "index.html") : join(outDir, path, "index.html");
         mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, withMeta(html, metaFor(path), path));
+        writeFileSync(file, injectHead(withMeta(html, metaFor(path), path), fontPreload));
       }
-      writeFileSync(join(outDir, "404.html"), withMeta(html, NOT_FOUND, null));
+      writeFileSync(join(outDir, "404.html"), injectHead(withMeta(html, NOT_FOUND, null), fontPreload));
       // Old addresses: a tiny page that forwards to the new one (GitHub Pages can't send real redirects).
       for (const [from, to] of Object.entries(redirects())) {
         const file = join(outDir, from, "index.html");

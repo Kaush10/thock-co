@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { prefersReducedMotion } from '../lib/motion';
+import { watchPixelRatio } from '../lib/pixelRatio';
 
 // Vertex shader from pen
 const vertexShader = `
@@ -70,7 +71,7 @@ export default function GlobeBanner() {
     } catch {
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const gl = renderer.getContext();
     renderer.setSize(SIZE, SIZE);
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-1.1, 1.1, 1.1, -1.1, 0, 3);
@@ -139,8 +140,11 @@ export default function GlobeBanner() {
       clickedAt = performance.now();
     };
 
+    function visible() {
+      return !disposed && ready && inView && !document.hidden && !gl.isContextLost();
+    }
     function draw() {
-      if (ready && inView && !document.hidden) renderer.render(scene, camera);
+      if (visible()) renderer.render(scene, camera);
     }
     function animate(now: number) {
       if (clickedAt !== undefined) material.uniforms.u_time_since_click.value = (now - clickedAt) / 1000;
@@ -152,12 +156,16 @@ export default function GlobeBanner() {
     function sync() {
       cancelAnimationFrame(frame);
       frame = 0;
-      if (!ready || !inView || document.hidden) return;
+      if (!visible()) return;
       if (motion) frame = requestAnimationFrame(animate);
       else draw();
     }
-    const observer = new IntersectionObserver(([entry]) => {
-      inView = entry.isIntersecting;
+    const unwatch = watchPixelRatio((ratio) => {
+      renderer.setPixelRatio(ratio);
+      sync();
+    });
+    const observer = new IntersectionObserver((entries) => {
+      inView = entries[entries.length - 1].isIntersecting;
       sync();
     });
     observer.observe(canvas);
@@ -174,6 +182,7 @@ export default function GlobeBanner() {
 
     return () => {
       disposed = true;
+      unwatch();
       cancelAnimationFrame(frame);
       observer.disconnect();
       canvas.removeEventListener('webglcontextlost', onContextLost);
@@ -191,9 +200,9 @@ export default function GlobeBanner() {
         marker.material.dispose();
       }
       texture.dispose();
-      const gl = renderer.getContext();
       renderer.dispose();
-      if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
+      // StrictMode replays this effect on the same, still connected canvas.
+      if (!canvas.isConnected && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
   }, []);
 

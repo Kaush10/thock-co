@@ -20,7 +20,7 @@ function readSavedVolume(): number {
     const raw = localStorage.getItem(VOLUME_KEY);
     if (raw === null) return DEFAULT_VOLUME;
     const savedVolume = Number(raw);
-    return Number.isFinite(savedVolume) && savedVolume > 0 && savedVolume <= 100
+    return Number.isInteger(savedVolume) && savedVolume > 0 && savedVolume <= 100
       ? savedVolume
       : DEFAULT_VOLUME;
   } catch {
@@ -46,7 +46,7 @@ let audio: HTMLAudioElement | null = null;
 let musicOn = false;
 let ducked = false;
 let keys: { context: AudioContext; output: GainNode } | undefined;
-let run: AudioBufferSourceNode | undefined;
+let preview: AudioBufferSourceNode | undefined;
 let fadeFrame = 0;
 let playRequestId = 0;
 
@@ -62,16 +62,21 @@ export function closeKeys() {
   keys.output.disconnect();
   void keys.context.close().catch(() => {});
   keys = undefined;
-  run = undefined;
+  preview = undefined;
+}
+
+function keysUnavailable() {
+  if (musicOn) closeKeys();
+  else emit({ on: false });
 }
 
 /**
  * One output for overlapping strikes. Never initialize audio on a muted visit.
- * `isRun` marks a run of typing, which cuts off the run before it.
+ * A board preview cuts off the previous preview. Typed strikes can overlap.
  * Returns how long the browser takes to get it to the speakers, in ms.
  */
-export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, isRun = false) {
-  if (!state.on || typeof AudioContext === 'undefined') return;
+export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, isPreview = false) {
+  if (!state.on) return;
   if (!keys) {
     let context: AudioContext | undefined;
     try {
@@ -82,13 +87,13 @@ export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, 
       keys = { context, output };
     } catch {
       void context?.close().catch(() => {});
-      return;
+      return keysUnavailable();
     }
   }
   const { context, output } = keys;
   if (context.state !== 'running') {
     void context.resume().catch(() => {
-      if (keys?.context === context) closeKeys();
+      if (keys?.context === context && context.state !== 'running') keysUnavailable();
     });
   }
   const source = context.createBufferSource();
@@ -96,10 +101,10 @@ export function playKey(samples: Float32Array<ArrayBuffer>, sampleRate: number, 
   source.buffer.copyToChannel(samples, 0);
   source.playbackRate.value = 0.99 + Math.random() * 0.02;
   source.connect(output);
-  if (isRun) {
-    run?.stop();
-    run = source;
-    source.onended = () => { if (run === source) run = undefined; };
+  if (isPreview) {
+    preview?.stop();
+    preview = source;
+    source.onended = () => { if (preview === source) preview = undefined; };
   }
   source.start();
   return (context.baseLatency + (context.outputLatency || 0)) * 1000;
@@ -153,7 +158,7 @@ export function setAmbientOn(on: boolean, withMusic = true) {
       () => {
         if (requestId !== playRequestId) return;
         musicOn = false;
-        emit({ on: false });
+        if (!keys) emit({ on: false });
       },
     );
   } else {

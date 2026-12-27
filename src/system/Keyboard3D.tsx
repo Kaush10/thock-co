@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { watchPixelRatio } from '../lib/pixelRatio';
 import { LAYOUT_65 } from './Keyboard';
 
 // The home page's keyboard, rendered in three.js: a graphite case with
@@ -503,7 +504,6 @@ export default function Keyboard3D({
       });
       const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true });
       disposables.push(renderer);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NeutralToneMapping;
       renderer.toneMappingExposure = 0.95;
@@ -709,11 +709,16 @@ export default function Keyboard3D({
         state.current.onUnavailable?.();
       };
       redraw.current = run;
+      const unwatch = watchPixelRatio((ratio) => {
+        renderer.setPixelRatio(ratio);
+        run();
+      });
+      signal.addEventListener('abort', unwatch);
       motion.addEventListener('change', run, { signal });
       canvas.addEventListener('webglcontextlost', onContextLost, { signal });
       document.addEventListener('visibilitychange', syncLoop, { signal });
-      const visibility = new IntersectionObserver(([entry]) => {
-        inView = entry.isIntersecting;
+      const visibility = new IntersectionObserver((entries) => {
+        inView = entries[entries.length - 1].isIntersecting;
         syncLoop();
       });
       signal.addEventListener('abort', () => {

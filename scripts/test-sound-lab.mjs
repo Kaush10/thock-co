@@ -524,6 +524,16 @@ function clip(length, ...parts) {
 }
 const near = (a, b, within, what) => assert.ok(Math.abs(a - b) <= within, `${what}: ${a} is not within ${within} of ${b}`);
 
+test('the FFT agrees with direct tone measurements for close competing peaks', () => {
+  const samples = synthesizeKey(dev.sound, 'y');
+  // Trailing silence changes no tone strengths and selects the direct analyzer.
+  const direct = readKey(clip(400, [0, samples]));
+  const measured = readKey(samples);
+  assert.equal(measured.pitchHz, direct.pitchHz);
+  const peak = Math.max(...direct.spectrum);
+  measured.spectrum.forEach((value, i) => near(value, direct.spectrum[i], peak * 0.001, `tone ${i}`));
+});
+
 test('a recorded key measures the same as the key itself, on every board', async () => {
   for (const build of builds) {
     for (const key of ['a', 'k', 'enter', ' ']) {
@@ -571,6 +581,12 @@ test('a clean key is picked over a louder one with another key on top of it', as
   const key = synthesizeKey(azoth.sound, 'a');
   const { strikes, chosen } = await importRecording(wav([clip(1500, [200, key, 1], [270, key, 0.9], [900, key, 0.8])]));
   assert.equal(chosen, strikes.length - 1);
+});
+
+test('a louder second impact inside one cut stays at the same playback level', async () => {
+  const key = synthesizeKey(bauer.sound, 'a');
+  const { strikes } = await importRecording(wav([clip(500, [100, key, 0.2], [170, key])]));
+  near(Math.max(...strikes[0].map(Math.abs)), 0.4, 0.001, 'playback peak');
 });
 
 test('a tap trimmed right to its edges still counts', async () => {
@@ -624,6 +640,16 @@ const add = async (view, file) => {
 };
 const settle = async (view) => { await new Promise((done) => setTimeout(done, 20)); view.refresh(); };
 const twoKeys = () => wav([clip(1200, [100, synthesizeKey(azoth.sound, 'a'), 0.5], [700, synthesizeKey(dev.sound, 'a'), 0.9])]);
+
+test('a file finishing after another keypress opens beside the current closest board', async () => {
+  const view = mount(matrix());
+  const adding = add(view, twoKeys());
+  view.key('Enter');
+  await adding;
+  const closest = view.all('h3').find((line) => line.includes('closest to my ')).split('closest to my ')[1];
+  assert.equal(view.find('board b').props.value, builds.find((build) => build.title === closest).slug);
+});
+
 const rowNames = (view) => view.all('tr').slice(1).map((row) => ['your board', ...builds.map((build) => build.title)].findLast((title) => row.includes(title)));
 
 test('a recording joins the table, plays, and is drawn over its closest board', async () => {

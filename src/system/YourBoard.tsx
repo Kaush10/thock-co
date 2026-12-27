@@ -33,6 +33,8 @@ export function useYourBoard({ recording, order, onChange }: {
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const latest = useRef<AbortController>();
+  const onDecoded = useRef(onChange);
+  onDecoded.current = onChange;
   useEffect(() => () => latest.current?.abort(), []);
 
   const cancel = () => {
@@ -54,7 +56,7 @@ export function useYourBoard({ recording, order, onChange }: {
     const result = await importRecording(file);
     if (signal.aborted) return;
     setNote(typeof result === 'string' ? result : undefined);
-    if (typeof result !== 'string') onChange(result);
+    if (typeof result !== 'string') onDecoded.current(result);
   };
 
   const record = async () => {

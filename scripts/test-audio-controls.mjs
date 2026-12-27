@@ -159,7 +159,7 @@ describe('ambient.ts storage resilience', () => {
       assert.deepEqual(ambient.useAmbient(), { on: false, volume: 51 });
     });
 
-    for (const badValue of ['NaN', 'Infinity', '0', '-20', '150', 'not-a-number']) {
+    for (const badValue of ['NaN', 'Infinity', '0', '0.1', '-20', '150', 'not-a-number']) {
       await withGlobals(
         {
           localStorage: {
